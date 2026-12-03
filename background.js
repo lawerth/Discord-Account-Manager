@@ -48,7 +48,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             if (sendResponse) sendResponse({ success: false, error: 'unauthorized_sender' });
             return;
         }
-        startOfficialLogin().then(result => {
+        startOfficialLogin(message.tabId, message.openInNewTab).then(result => {
             if (sendResponse) sendResponse(result);
         }).catch(err => {
             if (sendResponse) sendResponse({ success: false, error: err ? err.message : 'Unknown error' });
@@ -178,16 +178,80 @@ async function clearDiscordWebSession() {
     return { removedCookies, clearedTabs };
 }
 
-async function startOfficialLogin() {
-    const startedAt = Date.now();
-    await chrome.storage.local.set({
-        pendingOfficialLogin: { timestamp: startedAt, tabId: null }
-    });
-    await clearDiscordWebSession();
+function isSameDiscordLoginUrl(tabUrl) {
+    if (!tabUrl || typeof tabUrl !== 'string') return false;
+    try {
+        const parsed = new URL(tabUrl);
+        return parsed.origin === 'https://discord.com' && (parsed.pathname === '/login' || parsed.pathname === '/login/') && !parsed.search;
+    } catch (e) {
+        return false;
+    }
+}
+
+/**
+ * Navigates the current active tab or opens a new tab to Discord's login page
+ * depending on the `openInNewTab` user setting (enabled by default).
+ */
+async function openDiscordLoginTab(requestedTabId, openInNewTabOverride, onTabSelected) {
+    let shouldOpenNewTab;
+    if (typeof openInNewTabOverride === 'boolean') {
+        shouldOpenNewTab = openInNewTabOverride;
+    } else {
+        const { openInNewTab } = await chrome.storage.local.get(['openInNewTab']);
+        shouldOpenNewTab = openInNewTab !== false;
+    }
+
+    if (!shouldOpenNewTab) {
+        let targetTab = null;
+        if (typeof requestedTabId === 'number' && Number.isInteger(requestedTabId) && requestedTabId >= 0) {
+            try {
+                targetTab = await chrome.tabs.get(requestedTabId);
+            } catch (e) { }
+        }
+        if (!targetTab) {
+            try {
+                const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+                if (activeTab && typeof activeTab.id === 'number' && activeTab.id >= 0) {
+                    targetTab = activeTab;
+                }
+            } catch (e) { }
+        }
+
+        if (targetTab && typeof targetTab.id === 'number' && targetTab.id >= 0) {
+            try {
+                if (typeof onTabSelected === 'function') {
+                    await onTabSelected(targetTab.id);
+                }
+                // Force a full reload if already on /login so content.js re-runs at document_start.
+                if (isSameDiscordLoginUrl(targetTab.url)) {
+                    await chrome.tabs.reload(targetTab.id);
+                    return targetTab;
+                }
+                const updatedTab = await chrome.tabs.update(targetTab.id, { url: DISCORD_LOGIN_URL });
+                return updatedTab || targetTab;
+            } catch (e) {
+                if (typeof onTabSelected === 'function') {
+                    await onTabSelected(null);
+                }
+            }
+        }
+    }
+
     const tab = await chrome.tabs.create({ url: DISCORD_LOGIN_URL });
-    await chrome.storage.local.set({
-        pendingOfficialLogin: { timestamp: startedAt, tabId: tab.id }
+    if (typeof onTabSelected === 'function') {
+        await onTabSelected(tab.id);
+    }
+    return tab;
+}
+
+async function startOfficialLogin(requestedTabId, openInNewTabOverride) {
+    const startedAt = Date.now();
+    const setPendingTab = (tabId) => chrome.storage.local.set({
+        pendingOfficialLogin: { timestamp: startedAt, tabId }
     });
+    await setPendingTab(null);
+    await clearDiscordWebSession();
+    await openDiscordLoginTab(requestedTabId, openInNewTabOverride, setPendingTab);
     return { success: true };
 }
 

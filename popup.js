@@ -31,6 +31,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const progressText = document.getElementById('progressText');
     const progressCount = document.getElementById('progressCount');
     const showBadgesToggle = document.getElementById('showBadgesToggle');
+    const openInNewTabToggle = document.getElementById('openInNewTabToggle');
     const visibleBadgesCountRow = document.getElementById('visibleBadgesCountRow');
     const decreaseVisibleBadgesBtn = document.getElementById('decreaseVisibleBadgesBtn');
     const increaseVisibleBadgesBtn = document.getElementById('increaseVisibleBadgesBtn');
@@ -39,6 +40,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const MIN_VISIBLE_BADGES = 3;
     const MAX_VISIBLE_BADGES = 6;
     let showBadges = true;
+    let openInNewTab = true;
     let maxVisibleBadges = DEFAULT_VISIBLE_BADGES;
 
     function clampVisibleBadgesCount(val) {
@@ -360,7 +362,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     async function loadInitialData() {
         return new Promise((resolve) => {
-            chrome.storage.local.get(['discordAccounts', 'discordFolders', 'collapsedFolders', 'selectedTheme', 'selectedLanguage', 'showBadges', 'maxVisibleBadges', 'discordRootOrder'], async function (result) {
+            chrome.storage.local.get(['discordAccounts', 'discordFolders', 'collapsedFolders', 'selectedTheme', 'selectedLanguage', 'showBadges', 'openInNewTab', 'maxVisibleBadges', 'discordRootOrder'], async function (result) {
                 let activeLang = result.selectedLanguage;
                 if (!activeLang) {
                     activeLang = detectSystemLanguage();
@@ -385,6 +387,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                 showBadges = result.showBadges !== false;
                 if (showBadgesToggle) {
                     showBadgesToggle.checked = showBadges;
+                }
+                openInNewTab = result.openInNewTab !== false;
+                if (openInNewTabToggle) {
+                    openInNewTabToggle.checked = openInNewTab;
                 }
                 maxVisibleBadges = clampVisibleBadgesCount(result.maxVisibleBadges);
                 updateVisibleBadgesSettingUI();
@@ -631,6 +637,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             chrome.storage.local.set({ showBadges: showBadges }, () => {
                 renderAccounts();
             });
+        });
+    }
+
+    if (openInNewTabToggle) {
+        openInNewTabToggle.addEventListener('change', () => {
+            openInNewTab = openInNewTabToggle.checked;
+            chrome.storage.local.set({ openInNewTab: openInNewTab });
         });
     }
 
@@ -3482,20 +3495,68 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
+    function isSameDiscordLoginUrl(tabUrl) {
+        if (!tabUrl || typeof tabUrl !== 'string') return false;
+        try {
+            const parsed = new URL(tabUrl);
+            return parsed.origin === 'https://discord.com' && (parsed.pathname === '/login' || parsed.pathname === '/login/') && !parsed.search;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function openDiscordLoginInPopup(onDone) {
+        const loginUrl = 'https://discord.com/login';
+        if (openInNewTab) {
+            chrome.tabs.create({ url: loginUrl }, onDone);
+            return;
+        }
+
+        chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+            const activeTab = Array.isArray(tabs) ? tabs[0] : null;
+            if (!activeTab || typeof activeTab.id !== 'number' || activeTab.id < 0) {
+                chrome.tabs.create({ url: loginUrl }, onDone);
+                return;
+            }
+
+            const onNavigated = () => {
+                if (chrome.runtime.lastError) {
+                    chrome.tabs.create({ url: loginUrl }, onDone);
+                    return;
+                }
+                if (typeof onDone === 'function') onDone();
+            };
+
+            if (isSameDiscordLoginUrl(activeTab.url)) {
+                chrome.tabs.reload(activeTab.id, onNavigated);
+            } else {
+                chrome.tabs.update(activeTab.id, { url: loginUrl }, onNavigated);
+            }
+        });
+    }
+
     if (addViaLoginBtn) {
         addViaLoginBtn.addEventListener('click', () => {
             addViaLoginBtn.disabled = true;
             if (addViaTokenBtn) addViaTokenBtn.disabled = true;
             const titleEl = addViaLoginBtn.querySelector('.add-account-option-title');
             if (titleEl) titleEl.textContent = getTranslation('addAccount.openingLogin') || 'Opening Discord Login...';
-            chrome.runtime.sendMessage({ type: 'START_OFFICIAL_LOGIN' }, (response) => {
-                if (chrome.runtime.lastError || !response || !response.success) {
-                    addViaLoginBtn.disabled = false;
-                    if (addViaTokenBtn) addViaTokenBtn.disabled = false;
-                    if (titleEl) titleEl.textContent = getTranslation('addAccount.viaLogin') || 'Add via Discord Login';
-                    return;
-                }
-                window.close();
+            chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+                const activeTab = Array.isArray(tabs) ? tabs[0] : null;
+                const tabId = activeTab && typeof activeTab.id === 'number' && activeTab.id >= 0 ? activeTab.id : null;
+                chrome.runtime.sendMessage({
+                    type: 'START_OFFICIAL_LOGIN',
+                    tabId,
+                    openInNewTab
+                }, (response) => {
+                    if (chrome.runtime.lastError || !response || !response.success) {
+                        addViaLoginBtn.disabled = false;
+                        if (addViaTokenBtn) addViaTokenBtn.disabled = false;
+                        if (titleEl) titleEl.textContent = getTranslation('addAccount.viaLogin') || 'Add via Discord Login';
+                        return;
+                    }
+                    window.close();
+                });
             });
         });
     }
@@ -4876,7 +4937,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 timestamp: Date.now()
             }
         }, () => {
-            chrome.tabs.create({ url: 'https://discord.com/login' }, () => {
+            openDiscordLoginInPopup(() => {
                 window.close();
             });
         });
@@ -5189,6 +5250,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (shouldRenderBadgeSettings) {
                 updateVisibleBadgesSettingUI();
                 renderAccounts();
+            }
+            if (changes.openInNewTab) {
+                openInNewTab = changes.openInNewTab.newValue !== false;
+                if (openInNewTabToggle) {
+                    openInNewTabToggle.checked = openInNewTab;
+                }
             }
         }
     });

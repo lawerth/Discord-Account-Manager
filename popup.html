@@ -164,6 +164,52 @@
             </div>
 
             <div class="settings-card">
+                <div class="settings-toggle-item">
+                    <div class="settings-label-group">
+                        <label for="showBadgesToggle" class="settings-label" data-i18n="settings.showBadges"></label>
+                        <span class="settings-sublabel" data-i18n="settings.showBadgesSub"></span>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="showBadgesToggle" checked>
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+                <div id="visibleBadgesCountRow" class="settings-sub-setting">
+                    <div class="settings-label-group">
+                        <span class="settings-label" data-i18n="settings.visibleBadgesCount"></span>
+                        <span class="settings-sublabel" data-i18n="settings.visibleBadgesCountSub"></span>
+                    </div>
+                    <div id="visibleBadgesCountControl" class="stepper-control" role="group" aria-label="Visible badges count">
+                        <button type="button" id="decreaseVisibleBadgesBtn" class="stepper-btn" aria-label="Decrease">
+                            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                                <line x1="2.5" y1="6" x2="9.5" y2="6"></line>
+                            </svg>
+                        </button>
+                        <span id="visibleBadgesCountValue" class="stepper-value">6</span>
+                        <button type="button" id="increaseVisibleBadgesBtn" class="stepper-btn" aria-label="Increase">
+                            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                                <line x1="6" y1="2.5" x2="6" y2="9.5"></line>
+                                <line x1="2.5" y1="6" x2="9.5" y2="6"></line>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="settings-card">
+                <div class="settings-toggle-item">
+                    <div class="settings-label-group">
+                        <label for="openInNewTabToggle" class="settings-label" data-i18n="settings.openInNewTab"></label>
+                        <span class="settings-sublabel" data-i18n="settings.openInNewTabSub"></span>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="openInNewTabToggle" checked>
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="settings-card">
                 <div class="settings-action-item">
                     <div class="settings-label-group">
                         <label for="themeSelect" class="settings-label" data-i18n="settings.appearanceTheme"></label>
@@ -254,39 +300,6 @@
                         <option value="mint-apple" data-i18n="theme.mintApple"></option>
                         <option value="hanami" data-i18n="theme.hanami"></option>
                     </select>
-                </div>
-            </div>
-
-            <div class="settings-card">
-                <div class="settings-toggle-item">
-                    <div class="settings-label-group">
-                        <label for="showBadgesToggle" class="settings-label" data-i18n="settings.showBadges"></label>
-                        <span class="settings-sublabel" data-i18n="settings.showBadgesSub"></span>
-                    </div>
-                    <label class="toggle-switch">
-                        <input type="checkbox" id="showBadgesToggle" checked>
-                        <span class="toggle-slider"></span>
-                    </label>
-                </div>
-                <div id="visibleBadgesCountRow" class="settings-sub-setting">
-                    <div class="settings-label-group">
-                        <span class="settings-label" data-i18n="settings.visibleBadgesCount"></span>
-                        <span class="settings-sublabel" data-i18n="settings.visibleBadgesCountSub"></span>
-                    </div>
-                    <div id="visibleBadgesCountControl" class="stepper-control" role="group" aria-label="Visible badges count">
-                        <button type="button" id="decreaseVisibleBadgesBtn" class="stepper-btn" aria-label="Decrease">
-                            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                                <line x1="2.5" y1="6" x2="9.5" y2="6"></line>
-                            </svg>
-                        </button>
-                        <span id="visibleBadgesCountValue" class="stepper-value">6</span>
-                        <button type="button" id="increaseVisibleBadgesBtn" class="stepper-btn" aria-label="Increase">
-                            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-                                <line x1="6" y1="2.5" x2="6" y2="9.5"></line>
-                                <line x1="2.5" y1="6" x2="9.5" y2="6"></line>
-                            </svg>
-                        </button>
-                    </div>
                 </div>
             </div>
 
@@ -490,7 +503,7 @@
                 </div>
                 <div class="settings-version-footer">
                     <span>Discord Account Manager</span>
-                    <span class="version-pill">v2.5.0</span>
+                    <span class="version-pill">v2.6.0</span>
                 </div>
             </div>
         </div>

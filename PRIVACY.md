@@ -6,7 +6,7 @@ Account Manager for Discord is committed to protecting your privacy. This extens
 
 ### 1. Data Collection and Usage
 
-All data handled by this extension is stored exclusively on your local device within Chrome's local storage (`chrome.storage.local`). **We do not collect, store, transmit, or sell your data to any external servers or third parties.**
+All data handled by this extension is stored exclusively on your local device within your browser's local storage (`storage.local`). **We do not collect, store, transmit, or sell your data to any external servers or third parties.**
 
 The extension processes the following data solely to provide account management features:
 - **Authentication Credentials:** Discord tokens provided by the user or imported from the active local session are stored locally to facilitate switching between your accounts.

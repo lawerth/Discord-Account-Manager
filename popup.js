@@ -39,6 +39,123 @@ document.addEventListener('DOMContentLoaded', async () => {
     const DEFAULT_VISIBLE_BADGES = 6;
     const MIN_VISIBLE_BADGES = 3;
     const MAX_VISIBLE_BADGES = 6;
+    const FIREFOX_ADDON_URL = '';
+    const IS_FIREFOX = (typeof browser !== 'undefined' && browser.runtime && typeof browser.runtime.getBrowserInfo === 'function')
+        || (typeof navigator !== 'undefined' && /Firefox\//i.test(navigator.userAgent));
+    const IS_MOBILE = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+    const IS_STANDALONE_TAB = new URLSearchParams(window.location.search).get('view') === 'add-token';
+    const DISCORD_TAB_ORIGINS = [
+        'https://discord.com',
+        'https://www.discord.com',
+        'https://ptb.discord.com',
+        'https://canary.discord.com',
+        'https://discordapp.com',
+        'https://www.discordapp.com'
+    ];
+    const DISCORD_HOST_PATTERNS = [
+        'https://discord.com/*',
+        'https://*.discord.com/*',
+        'https://discordapp.com/*',
+        'https://*.discordapp.com/*'
+    ];
+
+    if (IS_FIREFOX) {
+        document.documentElement.classList.add('is-firefox');
+    }
+    if (IS_MOBILE) {
+        document.documentElement.classList.add('is-mobile');
+    }
+    if (IS_STANDALONE_TAB) {
+        document.documentElement.classList.add('standalone-tab');
+    }
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+
+    function createEl(tag, opts = {}, ...children) {
+        const node = document.createElement(tag);
+        if (opts) {
+            if (opts.className) node.className = opts.className;
+            if (opts.id) node.id = opts.id;
+            if (opts.type) node.type = opts.type;
+            if (opts.text !== undefined) node.textContent = opts.text;
+            if (opts.title !== undefined) node.title = opts.title;
+            if (opts.src !== undefined) node.src = opts.src;
+            if (opts.alt !== undefined) node.alt = opts.alt;
+            if (opts.value !== undefined) node.value = opts.value;
+            if (opts.placeholder !== undefined) node.placeholder = opts.placeholder;
+            if (opts.autofocus) node.autofocus = true;
+            if (opts.attrs) {
+                for (const [k, v] of Object.entries(opts.attrs)) {
+                    if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+                }
+            }
+            if (opts.dataset) {
+                for (const [k, v] of Object.entries(opts.dataset)) {
+                    if (v !== undefined && v !== null) node.dataset[k] = String(v);
+                }
+            }
+            if (opts.style) {
+                for (const [k, v] of Object.entries(opts.style)) {
+                    node.style[k] = v;
+                }
+            }
+        }
+        for (const child of children) {
+            if (child === null || child === undefined || child === false) continue;
+            if (Array.isArray(child)) {
+                for (const nested of child) {
+                    if (nested) node.appendChild(typeof nested === 'string' ? document.createTextNode(nested) : nested);
+                }
+            } else {
+                node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+            }
+        }
+        return node;
+    }
+
+    function createSvg(width, height, viewBox, shapes, attrs = {}) {
+        const svg = document.createElementNS(SVG_NS, 'svg');
+        svg.setAttribute('width', String(width));
+        svg.setAttribute('height', String(height));
+        svg.setAttribute('viewBox', viewBox);
+        if (!Object.prototype.hasOwnProperty.call(attrs, 'fill')) {
+            svg.setAttribute('fill', 'currentColor');
+        }
+        for (const [k, v] of Object.entries(attrs)) {
+            if (v !== undefined && v !== null) svg.setAttribute(k, String(v));
+        }
+        for (const [tag, shapeAttrs] of shapes) {
+            const el = document.createElementNS(SVG_NS, tag);
+            for (const [k, v] of Object.entries(shapeAttrs)) {
+                el.setAttribute(k, String(v));
+            }
+            svg.appendChild(el);
+        }
+        return svg;
+    }
+
+    async function ensureDiscordHostPermissions(requestIfMissing = false) {
+        if (!chrome.permissions || typeof chrome.permissions.contains !== 'function') return true;
+        try {
+            const hasAll = await new Promise((resolve) => {
+                chrome.permissions.contains({ origins: DISCORD_HOST_PATTERNS }, (granted) => {
+                    if (chrome.runtime.lastError) { resolve(true); return; }
+                    resolve(!!granted);
+                });
+            });
+            if (hasAll || !requestIfMissing) return hasAll;
+            if (typeof chrome.permissions.request !== 'function') return false;
+            return await new Promise((resolve) => {
+                chrome.permissions.request({ origins: DISCORD_HOST_PATTERNS }, (granted) => {
+                    if (chrome.runtime.lastError) { resolve(false); return; }
+                    resolve(!!granted);
+                });
+            });
+        } catch (e) {
+            return true;
+        }
+    }
+
     let showBadges = true;
     let openInNewTab = true;
     let maxVisibleBadges = DEFAULT_VISIBLE_BADGES;
@@ -82,16 +199,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     let isBulkAddRunning = false;
     let bulkAddAutoCloseTimer = null;
     let openAccountMenuToken = null;
-
-    function escapeHtml(str) {
-        if (!str) return '';
-        return String(str)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    }
 
     function applyUserDataToAccount(existing, userData, token, folderId) {
         const base = existing || {};
@@ -179,7 +286,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!addCurrentAccountBtn) return;
         try {
             const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-            if (tab && tab.url && (tab.url.startsWith('https://discord.com/') || tab.url.startsWith('https://discordapp.com/'))) {
+            const isDiscordTab = !!(tab && tab.url && DISCORD_TAB_ORIGINS.some(origin => tab.url.startsWith(origin + '/')));
+            if (isDiscordTab) {
 
                 addCurrentAccountBtn.textContent = getTranslation('actions.searching');
 
@@ -471,6 +579,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
                 checkActiveDiscordTab();
                 queueStaleBadgeUpgrades();
+
+                if (IS_STANDALONE_TAB) {
+                    openAddTokenForm();
+                }
 
                 setTimeout(() => {
                     if (listContainer) listContainer.classList.remove('initial-load');
@@ -991,7 +1103,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!isInitial && listContainer) {
             listContainer.classList.remove('initial-load');
         }
-        listContainer.innerHTML = '';
+        listContainer.replaceChildren();
         listContainer.classList.toggle('is-searching', searchQuery.trim() !== '');
 
         const filteredAccounts = searchQuery.trim() === ''
@@ -1024,7 +1136,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         if (accounts.length === 0 && folders.length === 0) {
-            listContainer.innerHTML = `<div class="empty-state">${getTranslation('account.empty')}</div>`;
+            listContainer.appendChild(createEl('div', { className: 'empty-state', text: getTranslation('account.empty') }));
             return;
         }
 
@@ -1042,65 +1154,102 @@ document.addEventListener('DOMContentLoaded', async () => {
             folderContainer.dataset.id = folder.id;
 
             const count = folderAccounts.length;
-            const isEditing = folder.isEditing;
 
-            folderContainer.innerHTML = `
-                <div class="folder-header" data-id="${folder.id}">
-                    <div class="drag-handle" title="${getTranslation('actions.dragReorder')}" data-drag-handle="folder" data-id="${folder.id}">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                            <circle cx="8" cy="6" r="1.5"></circle>
-                            <circle cx="16" cy="6" r="1.5"></circle>
-                            <circle cx="8" cy="12" r="1.5"></circle>
-                            <circle cx="16" cy="12" r="1.5"></circle>
-                            <circle cx="8" cy="18" r="1.5"></circle>
-                            <circle cx="16" cy="18" r="1.5"></circle>
-                        </svg>
-                    </div>
-                    <div class="folder-icon">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M7 10L12 15L17 10H7Z"></path>
-                        </svg>
-                    </div>
-                    <div class="folder-name-wrapper">
-                        <div class="folder-name">${escapeHtml(folder.name)}</div>
-                        ${count > 0 ? `<span class="folder-count">${count}</span>` : ''}
-                    </div>
-                    <div class="folder-actions${folder.menuOpen ? ' open' : ''}">
-                        <button class="icon-btn folder-menu-btn" aria-label="${escapeHtml(getTranslation('folder.options'))}">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                                <circle cx="5" cy="12" r="1.5"></circle>
-                                <circle cx="12" cy="12" r="1.5"></circle>
-                                <circle cx="19" cy="12" r="1.5"></circle>
-                            </svg>
-                        </button>
-                        <div class="folder-menu${folder.menuOpen ? ' open' : ''}">
-                            <div class="folder-menu-edit">
-                                <input type="text" class="folder-name-input" value="${escapeHtml(folder.name)}" autofocus placeholder="${getTranslation('folder.renamePlaceholder')}">
-                                <div class="color-palette">
-                                    <div class="color-option default ${!folder.color ? 'active' : ''}" data-color="" title="Default"></div>
-                                    <div class="color-option blue ${folder.color === 'blue' ? 'active' : ''}" data-color="blue" title="Blue"></div>
-                                    <div class="color-option green ${folder.color === 'green' ? 'active' : ''}" data-color="green" title="Green"></div>
-                                    <div class="color-option yellow ${folder.color === 'yellow' ? 'active' : ''}" data-color="yellow" title="Yellow"></div>
-                                    <div class="color-option red ${folder.color === 'red' ? 'active' : ''}" data-color="red" title="Red"></div>
-                                    <div class="color-option purple ${folder.color === 'purple' ? 'active' : ''}" data-color="purple" title="Purple"></div>
-                                </div>
-                                <div class="folder-menu-actions">
-                                    <button class="btn save-folder-btn"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>${getTranslation('folder.save')}</button>
-                                    <button class="btn delete-folder-panel-btn"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M15 3.999V2H9V3.999H3V5.999H21V3.999H15Z"></path><path d="M5 6.99902V18.999C5 20.101 5.897 20.999 7 20.999H17C18.103 20.999 19 20.101 19 18.999V6.99902H5ZM11 17H9V11H11V17ZM15 17H13V11H15V17Z"></path></svg>${getTranslation('folder.delete')}</button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                <div class="folder-content"></div>
-            `;
+            const folderDragHandle = createEl('div', {
+                className: 'drag-handle',
+                title: getTranslation('actions.dragReorder'),
+                dataset: { dragHandle: 'folder', id: folder.id }
+            }, createSvg(14, 14, '0 0 24 24', [
+                ['circle', { cx: 8, cy: 6, r: 1.5 }],
+                ['circle', { cx: 16, cy: 6, r: 1.5 }],
+                ['circle', { cx: 8, cy: 12, r: 1.5 }],
+                ['circle', { cx: 16, cy: 12, r: 1.5 }],
+                ['circle', { cx: 8, cy: 18, r: 1.5 }],
+                ['circle', { cx: 16, cy: 18, r: 1.5 }]
+            ]));
 
-            const folderHeader = folderContainer.querySelector('.folder-header');
-            const folderContent = folderContainer.querySelector('.folder-content');
+            const folderIconEl = createEl('div', { className: 'folder-icon' },
+                createSvg(14, 14, '0 0 24 24', [['path', { d: 'M7 10L12 15L17 10H7Z' }]])
+            );
 
-            const folderActions = folderContainer.querySelector('.folder-actions');
-            const folderMenuBtn = folderContainer.querySelector('.folder-menu-btn');
-            const folderMenu = folderContainer.querySelector('.folder-menu');
+            const folderNameWrapper = createEl('div', { className: 'folder-name-wrapper' },
+                createEl('div', { className: 'folder-name', text: folder.name }),
+                count > 0 ? createEl('span', { className: 'folder-count', text: String(count) }) : null
+            );
+
+            const folderMenuBtn = createEl('button', {
+                className: 'icon-btn folder-menu-btn',
+                attrs: { 'aria-label': getTranslation('folder.options') }
+            }, createSvg(14, 14, '0 0 24 24', [
+                ['circle', { cx: 5, cy: 12, r: 1.5 }],
+                ['circle', { cx: 12, cy: 12, r: 1.5 }],
+                ['circle', { cx: 19, cy: 12, r: 1.5 }]
+            ]));
+
+            const nameInputEl = createEl('input', {
+                type: 'text',
+                className: 'folder-name-input',
+                value: folder.name,
+                autofocus: true,
+                placeholder: getTranslation('folder.renamePlaceholder')
+            });
+
+            const colorConfigs = [
+                { cls: 'default', val: '', title: 'Default', active: !folder.color },
+                { cls: 'blue', val: 'blue', title: 'Blue', active: folder.color === 'blue' },
+                { cls: 'green', val: 'green', title: 'Green', active: folder.color === 'green' },
+                { cls: 'yellow', val: 'yellow', title: 'Yellow', active: folder.color === 'yellow' },
+                { cls: 'red', val: 'red', title: 'Red', active: folder.color === 'red' },
+                { cls: 'purple', val: 'purple', title: 'Purple', active: folder.color === 'purple' }
+            ];
+            const colorPaletteEl = createEl('div', { className: 'color-palette' },
+                colorConfigs.map(c => createEl('div', {
+                    className: `color-option ${c.cls}${c.active ? ' active' : ''}`,
+                    title: c.title,
+                    dataset: { color: c.val }
+                }))
+            );
+
+            const saveFolderBtn = createEl('button', { className: 'btn save-folder-btn' },
+                createSvg(12, 12, '0 0 24 24', [['polyline', { points: '20 6 9 17 4 12' }]], {
+                    fill: 'none',
+                    stroke: 'currentColor',
+                    'stroke-width': '2.5',
+                    'stroke-linecap': 'round',
+                    'stroke-linejoin': 'round'
+                }),
+                getTranslation('folder.save')
+            );
+
+            const deleteFolderPanelBtn = createEl('button', { className: 'btn delete-folder-panel-btn' },
+                createSvg(12, 12, '0 0 24 24', [
+                    ['path', { d: 'M15 3.999V2H9V3.999H3V5.999H21V3.999H15Z' }],
+                    ['path', { d: 'M5 6.99902V18.999C5 20.101 5.897 20.999 7 20.999H17C18.103 20.999 19 20.101 19 18.999V6.99902H5ZM11 17H9V11H11V17ZM15 17H13V11H15V17Z' }]
+                ]),
+                getTranslation('folder.delete')
+            );
+
+            const folderMenu = createEl('div', { className: `folder-menu${folder.menuOpen ? ' open' : ''}` },
+                createEl('div', { className: 'folder-menu-edit' },
+                    nameInputEl,
+                    colorPaletteEl,
+                    createEl('div', { className: 'folder-menu-actions' }, saveFolderBtn, deleteFolderPanelBtn)
+                )
+            );
+
+            const folderActions = createEl('div', { className: `folder-actions${folder.menuOpen ? ' open' : ''}` },
+                folderMenuBtn,
+                folderMenu
+            );
+
+            const folderHeader = createEl('div', {
+                className: 'folder-header',
+                dataset: { id: folder.id }
+            }, folderDragHandle, folderIconEl, folderNameWrapper, folderActions);
+
+            const folderContent = createEl('div', { className: 'folder-content' });
+            folderContainer.appendChild(folderHeader);
+            folderContainer.appendChild(folderContent);
 
             if (folderActions) {
                 folderActions.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -1153,9 +1302,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 });
             }
 
-            const deleteFolderPanelBtn = folderContainer.querySelector('.delete-folder-panel-btn');
-            if (deleteFolderPanelBtn) {
-                deleteFolderPanelBtn.addEventListener('click', (e) => {
+            const deleteFolderPanelBtnNode = deleteFolderPanelBtn;
+            if (deleteFolderPanelBtnNode) {
+                deleteFolderPanelBtnNode.addEventListener('click', (e) => {
                     e.stopPropagation();
                     const newFolders = folders.filter(f => f.id !== folder.id).map(({ isEditing, menuOpen, ...rest }) => rest);
                     const newAccounts = accounts.map(acc => acc.folderId === folder.id ? { ...acc, folderId: null } : acc);
@@ -1168,7 +1317,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 });
             }
 
-            const nameInput = folderContainer.querySelector('.folder-name-input');
+            const nameInput = nameInputEl;
             if (nameInput) {
                 nameInput.addEventListener('mousedown', (e) => e.stopPropagation());
                 nameInput.addEventListener('keypress', (e) => {
@@ -1180,9 +1329,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 });
             }
 
-            const saveFolderBtn = folderContainer.querySelector('.save-folder-btn');
-            if (saveFolderBtn) {
-                saveFolderBtn.addEventListener('click', (e) => {
+            const saveFolderBtnNode = saveFolderBtn;
+            if (saveFolderBtnNode) {
+                saveFolderBtnNode.addEventListener('click', (e) => {
                     e.stopPropagation();
                     e.preventDefault();
                     if (nameInput) {
@@ -1263,7 +1412,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
 
         if (filteredAccounts.length === 0 && visibleFolders.length === 0 && searchQuery.trim() !== '') {
-            listContainer.innerHTML = `<div class="empty-state">${getTranslation('search.noResults')}</div>`;
+            listContainer.appendChild(createEl('div', { className: 'empty-state', text: getTranslation('search.noResults') }));
         }
 
         if (listContainer) {
@@ -2411,38 +2560,50 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
     }
 
-    const HIDDEN_EYE_ICON_SVG = `<svg class="badges-grid-tile-eye" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46A11.804 11.804 0 001 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z"/></svg>`;
-    const TIER_LOCK_ICON_SVG = `<svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zM9 6c0-1.66 1.34-3 3-3s3 1.34 3 3v2H9V6z"/></svg>`;
+    function createHiddenEyeIconSvg() {
+        return createSvg(11, 11, '0 0 24 24', [
+            ['path', { d: 'M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46A11.804 11.804 0 001 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z' }]
+        ], { class: 'badges-grid-tile-eye', 'aria-hidden': 'true' });
+    }
+
+    function createTierLockIconSvg() {
+        return createSvg(9, 9, '0 0 24 24', [
+            ['path', { d: 'M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zM9 6c0-1.66 1.34-3 3-3s3 1.34 3 3v2H9V6z' }]
+        ], { 'aria-hidden': 'true' });
+    }
 
     function getBadgeRarityInfo(rarity) {
         if (rarity === 2) {
             return {
                 cls: 'rarity-rare',
                 label: getTranslation('badge.rarity.rare'),
-                icon: `<svg width="8" height="8" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 2.2l6.2 11H1.8z"/></svg>`
+                createIcon: () => createSvg(8, 8, '0 0 16 16', [['path', { d: 'M8 2.2l6.2 11H1.8z' }]], { 'aria-hidden': 'true' })
             };
         }
         if (rarity === 3) {
             return {
                 cls: 'rarity-epic',
                 label: getTranslation('badge.rarity.epic'),
-                icon: `<svg width="8" height="8" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1l6.5 7L8 15 1.5 8z"/></svg>`
+                createIcon: () => createSvg(8, 8, '0 0 16 16', [['path', { d: 'M8 1l6.5 7L8 15 1.5 8z' }]], { 'aria-hidden': 'true' })
             };
         }
         if (rarity >= 4) {
             return {
                 cls: 'rarity-mythic',
                 label: getTranslation('badge.rarity.mythic'),
-                icon: `<svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01z"/></svg>`
+                createIcon: () => createSvg(9, 9, '0 0 24 24', [['path', { d: 'M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01z' }]], { 'aria-hidden': 'true' })
             };
         }
         return null;
     }
 
-    function renderRarityPillHtml(rarity) {
+    function createRarityPillElement(rarity) {
         const info = getBadgeRarityInfo(rarity);
-        if (!info) return '';
-        return `<span class="badge-rarity-pill ${info.cls}">${info.icon}<span>${escapeHtml(toBadgeUpper(info.label))}</span></span>`;
+        if (!info) return null;
+        return createEl('span', { className: `badge-rarity-pill ${info.cls}` },
+            info.createIcon(),
+            createEl('span', { text: toBadgeUpper(info.label) })
+        );
     }
 
     const HOVER_PREVIEW_DELAY_MS = 500;
@@ -2475,21 +2636,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     function showBadgeHoverCard(anchorEl, badge) {
         if (!anchorEl || !badge) return;
         const card = getOrCreateBadgeHoverCard();
-        const familyHtml = badge.familyTitle
-            ? `<div class="badge-hover-family">${escapeHtml(badge.familyTitle)}</div>`
-            : '';
         const titleCls = `badge-display-title badge-hover-title${badge.titleItalic ? ' is-italic' : ''}`;
-        const subHtml = badge.hoverSubtitle
-            ? `<div class="badge-hover-sub">${escapeHtml(badge.hoverSubtitle)}</div>`
-            : '';
 
-        card.innerHTML = `
-            <img src="${badge.hoverIcon || badge.icon}" class="badge-hover-art${badge.isNitroComplex ? ' is-nitro-complex' : ''}" alt="">
-            ${familyHtml}
-            <div class="${titleCls}">${escapeHtml(toBadgeUpper(badge.hoverTitle || badge.name))}</div>
-            ${subHtml}
-            <span class="badge-hover-caret" aria-hidden="true"></span>
-        `;
+        card.replaceChildren(
+            createEl('img', {
+                src: badge.hoverIcon || badge.icon,
+                className: `badge-hover-art${badge.isNitroComplex ? ' is-nitro-complex' : ''}`,
+                alt: ''
+            }),
+            badge.familyTitle ? createEl('div', { className: 'badge-hover-family', text: badge.familyTitle }) : null,
+            createEl('div', { className: titleCls, text: toBadgeUpper(badge.hoverTitle || badge.name) }),
+            badge.hoverSubtitle ? createEl('div', { className: 'badge-hover-sub', text: badge.hoverSubtitle }) : null,
+            createEl('span', { className: 'badge-hover-caret', attrs: { 'aria-hidden': 'true' } })
+        );
 
         card.classList.remove('is-bottom', 'visible');
         card.style.visibility = 'hidden';
@@ -2682,16 +2841,21 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!gridEl || !activeBadgesModalState) return;
         const { badges, selectedId } = activeBadgesModalState;
 
-        gridEl.innerHTML = badges.map(b => {
+        gridEl.replaceChildren(...badges.map(b => {
             const isActive = b.id === selectedId;
             const classes = [
                 'badges-grid-tile',
                 isActive ? 'active' : '',
                 b.hidden ? 'is-hidden-badge' : ''
             ].filter(Boolean).join(' ');
-            const eyeHtml = b.hidden ? HIDDEN_EYE_ICON_SVG : '';
-            return `<button type="button" class="${classes}" data-badge-id="${escapeHtml(b.id)}"><img src="${b.icon}" alt="">${eyeHtml}</button>`;
-        }).join('');
+            return createEl('button', {
+                type: 'button',
+                className: classes,
+                dataset: { badgeId: b.id }
+            },
+            createEl('img', { src: b.icon, alt: '' }),
+            b.hidden ? createHiddenEyeIconSvg() : null);
+        }));
     }
 
     function renderBadgesModalDetail() {
@@ -2701,79 +2865,82 @@ document.addEventListener('DOMContentLoaded', async () => {
         const badge = activeBadgesModalState.byId.get(activeBadgesModalState.selectedId)
             || activeBadgesModalState.badges[0];
         if (!badge) {
-            detailEl.innerHTML = '';
+            detailEl.replaceChildren();
             return;
         }
 
-        const familyHtml = badge.familyTitle
-            ? `<div class="badges-detail-family">${escapeHtml(badge.familyTitle)}</div>`
-            : '';
         const titleCls = `badge-display-title badges-detail-title${badge.titleItalic ? ' is-italic' : ''}`;
-        const rarityHtml = renderRarityPillHtml(badge.rarity);
-        const metaParts = [];
-        if (badge.detailMeta) metaParts.push(`<span>${escapeHtml(badge.detailMeta)}</span>`);
-        if (rarityHtml) {
-            const bulletHtml = metaParts.length > 0 ? `<span aria-hidden="true">•</span>` : '';
-            metaParts.push(`<span class="badges-detail-rarity-wrap">${bulletHtml}${rarityHtml}</span>`);
+        const rarityPillEl = createRarityPillElement(badge.rarity);
+        const metaChildren = [];
+        if (badge.detailMeta) {
+            metaChildren.push(createEl('span', { text: badge.detailMeta }));
+        }
+        if (rarityPillEl) {
+            metaChildren.push(createEl('span', { className: 'badges-detail-rarity-wrap' },
+                metaChildren.length > 0 ? createEl('span', { text: '•', attrs: { 'aria-hidden': 'true' } }) : null,
+                rarityPillEl
+            ));
         }
 
-        let cardInnerHtml = '';
+        const cardChildren = [];
         if (badge.progress && !badge.progress.isMaxed) {
             const p = badge.progress;
-            cardInnerHtml += `
-                <div class="badges-progress-title">${escapeHtml(getTranslation('badge.yourProgress'))}</div>
-                <div class="badges-progress-row">
-                    <img src="${p.currentIcon}" class="badges-progress-tier-icon" alt="">
-                    <div class="badges-progress-mid">
-                        <div class="badges-progress-remaining">${escapeHtml(p.remainingText)}</div>
-                        <div class="badges-progress-track">
-                            <div class="badges-progress-fill" style="width: ${p.percent}%;"></div>
-                        </div>
-                    </div>
-                    ${p.nextIcon ? `<img src="${p.nextIcon}" class="badges-progress-tier-icon" alt="">` : ''}
-                </div>
-                <div class="badges-detail-divider"></div>
-            `;
+            cardChildren.push(
+                createEl('div', { className: 'badges-progress-title', text: getTranslation('badge.yourProgress') }),
+                createEl('div', { className: 'badges-progress-row' },
+                    createEl('img', { src: p.currentIcon, className: 'badges-progress-tier-icon', alt: '' }),
+                    createEl('div', { className: 'badges-progress-mid' },
+                        createEl('div', { className: 'badges-progress-remaining', text: p.remainingText }),
+                        createEl('div', { className: 'badges-progress-track' },
+                            createEl('div', { className: 'badges-progress-fill', style: { width: `${p.percent}%` } })
+                        )
+                    ),
+                    p.nextIcon ? createEl('img', { src: p.nextIcon, className: 'badges-progress-tier-icon', alt: '' }) : null
+                ),
+                createEl('div', { className: 'badges-detail-divider' })
+            );
         } else if (badge.isLegacy) {
-            cardInnerHtml += `<div class="badges-legacy-label">${escapeHtml(getTranslation('badge.legacyBadge'))}</div>`;
+            cardChildren.push(createEl('div', { className: 'badges-legacy-label', text: getTranslation('badge.legacyBadge') }));
         }
 
         const hasTiers = Array.isArray(badge.tiers) && badge.tiers.length > 0;
         if (badge.description) {
-            cardInnerHtml += `<div class="badges-detail-desc">${escapeHtml(badge.description)}</div>`;
+            cardChildren.push(createEl('div', { className: 'badges-detail-desc', text: badge.description }));
             if (badge.progress && badge.progress.isMaxed && hasTiers) {
-                cardInnerHtml += `<div class="badges-detail-divider"></div>`;
+                cardChildren.push(createEl('div', { className: 'badges-detail-divider' }));
             }
         }
 
         if (hasTiers) {
             const tierCells = badge.tiers.map(t => {
                 const cellCls = `badges-tier-cell${t.isCurrent ? ' is-current' : ''}${!t.unlocked ? ' is-locked' : ''}`;
-                const nameHtml = t.label ? `<div class="badges-tier-name">${escapeHtml(t.label)}</div>` : '';
-                const lockHtml = !t.unlocked ? TIER_LOCK_ICON_SVG : '';
-                const mileHtml = t.milestoneText
-                    ? `<div class="badges-tier-milestone">${lockHtml}<span>${escapeHtml(t.milestoneText)}</span></div>`
-                    : '';
-                return `
-                    <div class="${cellCls}">
-                        <img src="${t.icon}" class="badges-tier-icon" alt="">
-                        ${nameHtml}
-                        ${mileHtml}
-                    </div>
-                `;
-            }).join('');
-            cardInnerHtml += `<div class="badges-tiers-grid">${tierCells}</div>`;
+                return createEl('div', { className: cellCls },
+                    createEl('img', { src: t.icon, className: 'badges-tier-icon', alt: '' }),
+                    t.label ? createEl('div', { className: 'badges-tier-name', text: t.label }) : null,
+                    t.milestoneText ? createEl('div', { className: 'badges-tier-milestone' },
+                        !t.unlocked ? createTierLockIconSvg() : null,
+                        createEl('span', { text: t.milestoneText })
+                    ) : null
+                );
+            });
+            cardChildren.push(createEl('div', { className: 'badges-tiers-grid' }, tierCells));
         }
 
-        detailEl.innerHTML = `
-            <div class="badges-detail-hero">
-                <img src="${badge.hoverIcon || badge.icon}" class="badges-detail-art${badge.isNitroComplex ? ' is-nitro-complex' : ''}" alt="">
-                ${familyHtml}
-                <div class="${titleCls}">${escapeHtml(toBadgeUpper(badge.hoverTitle || badge.name))}</div>
-                <div class="badges-detail-meta">${metaParts.join('')}</div>
-            </div>
-            ${cardInnerHtml ? `<div class="badges-detail-card">${cardInnerHtml}</div>` : ''}
-        `;
+        const heroEl = createEl('div', { className: 'badges-detail-hero' },
+            createEl('img', {
+                src: badge.hoverIcon || badge.icon,
+                className: `badges-detail-art${badge.isNitroComplex ? ' is-nitro-complex' : ''}`,
+                alt: ''
+            }),
+            badge.familyTitle ? createEl('div', { className: 'badges-detail-family', text: badge.familyTitle }) : null,
+            createEl('div', { className: titleCls, text: toBadgeUpper(badge.hoverTitle || badge.name) }),
+            createEl('div', { className: 'badges-detail-meta' }, metaChildren)
+        );
+
+        detailEl.replaceChildren(
+            heroEl,
+            cardChildren.length > 0 ? createEl('div', { className: 'badges-detail-card' }, cardChildren) : null
+        );
         detailEl.scrollTop = 0;
     }
 
@@ -2943,16 +3110,21 @@ document.addEventListener('DOMContentLoaded', async () => {
         return getAccountBadgesSplit(acc).visible;
     }
 
-    function renderBadgesHtml(badges) {
-        if (!showBadges || !badges || badges.length === 0) return '';
+    function createAccountBadgesElement(badges) {
+        if (!showBadges || !badges || badges.length === 0) return null;
         const visibleLimit = clampVisibleBadgesCount(maxVisibleBadges);
         const visibleBadges = badges.slice(0, visibleLimit);
         const hiddenCount = badges.length - visibleLimit;
 
-        const visibleHtml = visibleBadges.map(b => `<img src="${b.icon}" class="badge-icon" data-badge-id="${escapeHtml(b.id)}" alt="${escapeHtml(b.name)}">`).join('');
-        const moreHtml = hiddenCount > 0 ? `<span class="badge-more">+${hiddenCount}</span>` : '';
-
-        return `<div class="account-badges${hiddenCount > 0 ? ' has-more' : ''}">${visibleHtml}${moreHtml}</div>`;
+        return createEl('div', { className: `account-badges${hiddenCount > 0 ? ' has-more' : ''}` },
+            visibleBadges.map(b => createEl('img', {
+                src: b.icon,
+                className: 'badge-icon',
+                alt: b.name || '',
+                dataset: { badgeId: b.id }
+            })),
+            hiddenCount > 0 ? createEl('span', { className: 'badge-more', text: `+${hiddenCount}` }) : null
+        );
     }
 
     function getAccountAvatarUrl(acc, size = 64) {
@@ -2980,76 +3152,107 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const badgeData = getAccountBadgesSplit(acc);
         const badges = badgeData.visible;
-        const badgesHtml = renderBadgesHtml(badges);
+        const badgesEl = createAccountBadgesElement(badges);
 
-        item.innerHTML = `
-            <div class="drag-handle" title="${getTranslation('actions.dragReorder')}" data-drag-handle="account" data-token="${escapeHtml(acc.token)}">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                    <circle cx="8" cy="6" r="1.5"></circle>
-                    <circle cx="16" cy="6" r="1.5"></circle>
-                    <circle cx="8" cy="12" r="1.5"></circle>
-                    <circle cx="16" cy="12" r="1.5"></circle>
-                    <circle cx="8" cy="18" r="1.5"></circle>
-                    <circle cx="16" cy="18" r="1.5"></circle>
-                </svg>
-            </div>
-            <img src="${avatarUrl}" class="account-avatar" alt="Avatar">
-            <div class="account-info">
-                <div class="account-name-row">
-                    <span class="account-name">${escapeHtml(acc.global_name || acc.username)}</span>
-                    ${badgesHtml}
-                </div>
-                <div class="account-id">${escapeHtml(acc.username)}</div>
-            </div>
-            <div class="actions-group">
-                ${acc.invalid ? `
-                    <button type="button" class="icon-btn invalid-warning update-token-trigger" data-tooltip="${getTranslation('account.tokenInvalid') || 'Token Invalid'}">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"></path>
-                        </svg>
-                    </button>
-                ` : ''}
-                <div class="account-menu-wrapper">
-                    <button class="icon-btn account-menu-btn" aria-label="${escapeHtml(getTranslation('account.options') || 'Account Options')}">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                            <circle cx="12" cy="5" r="2"></circle>
-                            <circle cx="12" cy="12" r="2"></circle>
-                            <circle cx="12" cy="19" r="2"></circle>
-                        </svg>
-                    </button>
-                    <div class="account-menu">
-                        <button class="account-menu-item account-details-btn" data-index="${index}">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                                <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>
-                            </svg>
-                            <span>${getTranslation('account.details')}</span>
-                        </button>
-                        <button class="account-menu-item refresh-btn" data-index="${index}">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                                <path d="M12 4V1L8 5L12 9V6C15.31 6 18 8.69 18 12C18 13.01 17.75 13.97 17.3 14.8L18.76 16.26C19.54 15.03 20 13.57 20 12C20 7.58 16.42 4 12 4ZM12 18C8.69 18 6 15.31 6 12C6 10.99 6.25 10.03 6.7 9.2L5.24 7.74C4.46 8.97 4 10.43 4 12C4 16.42 7.58 20 12 20V23L16 19L12 15V18Z"></path>
-                            </svg>
-                            <span>${getTranslation('account.refresh')}</span>
-                        </button>
-                        ${acc.invalid ? `
-                            <button class="account-menu-item update-token-btn" data-index="${index}">
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                                    <path d="M12.65 10C11.83 7.67 9.61 6 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6c2.61 0 4.83-1.67 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/>
-                                </svg>
-                                <span>${getTranslation('account.updateToken')}</span>
-                            </button>
-                        ` : ''}
-                        <div class="account-menu-divider"></div>
-                        <button class="account-menu-item delete-btn danger" data-index="${index}">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                                <path d="M15 3.999V2H9V3.999H3V5.999H21V3.999H15Z"></path>
-                                <path d="M5 6.99902V18.999C5 20.101 5.897 20.999 7 20.999H17C18.103 20.999 19 20.101 19 18.999V6.99902H5ZM11 17H9V11H11V17ZM15 17H13V11H15V17Z"></path>
-                            </svg>
-                            <span>${getTranslation('account.delete')}</span>
-                        </button>
-                    </div>
-                </div>
-            </div>
-        `;
+        const dragHandleEl = createEl('div', {
+            className: 'drag-handle',
+            title: getTranslation('actions.dragReorder'),
+            dataset: { dragHandle: 'account', token: acc.token }
+        }, createSvg(14, 14, '0 0 24 24', [
+            ['circle', { cx: 8, cy: 6, r: 1.5 }],
+            ['circle', { cx: 16, cy: 6, r: 1.5 }],
+            ['circle', { cx: 8, cy: 12, r: 1.5 }],
+            ['circle', { cx: 16, cy: 12, r: 1.5 }],
+            ['circle', { cx: 8, cy: 18, r: 1.5 }],
+            ['circle', { cx: 16, cy: 18, r: 1.5 }]
+        ]));
+
+        const avatarImgEl = createEl('img', { src: avatarUrl, className: 'account-avatar', alt: 'Avatar' });
+
+        const infoEl = createEl('div', { className: 'account-info' },
+            createEl('div', { className: 'account-name-row' },
+                createEl('span', { className: 'account-name', text: acc.global_name || acc.username || '' }),
+                badgesEl
+            ),
+            createEl('div', { className: 'account-id', text: acc.username || '' })
+        );
+
+        const invalidWarningBtn = acc.invalid ? createEl('button', {
+            type: 'button',
+            className: 'icon-btn invalid-warning update-token-trigger',
+            dataset: { tooltip: getTranslation('account.tokenInvalid') || 'Token Invalid' }
+        }, createSvg(16, 16, '0 0 24 24', [
+            ['path', { d: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z' }]
+        ])) : null;
+
+        const accountMenuBtnNode = createEl('button', {
+            className: 'icon-btn account-menu-btn',
+            attrs: { 'aria-label': getTranslation('account.options') || 'Account Options' }
+        }, createSvg(16, 16, '0 0 24 24', [
+            ['circle', { cx: 12, cy: 5, r: 2 }],
+            ['circle', { cx: 12, cy: 12, r: 2 }],
+            ['circle', { cx: 12, cy: 19, r: 2 }]
+        ]));
+
+        const detailsMenuItem = createEl('button', {
+            className: 'account-menu-item account-details-btn',
+            dataset: { index }
+        },
+        createSvg(14, 14, '0 0 24 24', [
+            ['path', { d: 'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z' }]
+        ]),
+        createEl('span', { text: getTranslation('account.details') }));
+
+        const refreshMenuItem = createEl('button', {
+            className: 'account-menu-item refresh-btn',
+            dataset: { index }
+        },
+        createSvg(14, 14, '0 0 24 24', [
+            ['path', { d: 'M12 4V1L8 5L12 9V6C15.31 6 18 8.69 18 12C18 13.01 17.75 13.97 17.3 14.8L18.76 16.26C19.54 15.03 20 13.57 20 12C20 7.58 16.42 4 12 4ZM12 18C8.69 18 6 15.31 6 12C6 10.99 6.25 10.03 6.7 9.2L5.24 7.74C4.46 8.97 4 10.43 4 12C4 16.42 7.58 20 12 20V23L16 19L12 15V18Z' }]
+        ]),
+        createEl('span', { text: getTranslation('account.refresh') }));
+
+        const updateTokenMenuItem = acc.invalid ? createEl('button', {
+            className: 'account-menu-item update-token-btn',
+            dataset: { index }
+        },
+        createSvg(14, 14, '0 0 24 24', [
+            ['path', { d: 'M12.65 10C11.83 7.67 9.61 6 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6c2.61 0 4.83-1.67 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z' }]
+        ]),
+        createEl('span', { text: getTranslation('account.updateToken') })) : null;
+
+        const deleteMenuItem = createEl('button', {
+            className: 'account-menu-item delete-btn danger',
+            dataset: { index }
+        },
+        createSvg(14, 14, '0 0 24 24', [
+            ['path', { d: 'M15 3.999V2H9V3.999H3V5.999H21V3.999H15Z' }],
+            ['path', { d: 'M5 6.99902V18.999C5 20.101 5.897 20.999 7 20.999H17C18.103 20.999 19 20.101 19 18.999V6.99902H5ZM11 17H9V11H11V17ZM15 17H13V11H15V17Z' }]
+        ]),
+        createEl('span', { text: getTranslation('account.delete') }));
+
+        const accountMenuNode = createEl('div', { className: 'account-menu' },
+            detailsMenuItem,
+            refreshMenuItem,
+            updateTokenMenuItem,
+            createEl('div', { className: 'account-menu-divider' }),
+            deleteMenuItem
+        );
+
+        const accountMenuWrapperNode = createEl('div', { className: 'account-menu-wrapper' },
+            accountMenuBtnNode,
+            accountMenuNode
+        );
+
+        const actionsGroupEl = createEl('div', { className: 'actions-group' },
+            invalidWarningBtn,
+            accountMenuWrapperNode
+        );
+
+        item.appendChild(dragHandleEl);
+        item.appendChild(avatarImgEl);
+        item.appendChild(infoEl);
+        item.appendChild(actionsGroupEl);
 
         item.addEventListener('click', (e) => {
             if (e.target.closest('.icon-btn') || e.target.closest('.drag-handle') || e.target.closest('.account-badges') || e.target.closest('.account-menu-wrapper') || e.target.closest('.invalid-warning')) return;
@@ -3320,13 +3523,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         const currentVal = tokenFolderSelect.value || '';
         const uncategorizedText = getTranslation('addToken.noFolder') || 'Uncategorized';
 
-        tokenFolderSelect.innerHTML = `<option value="">${uncategorizedText}</option>`;
-        folders.forEach(f => {
-            const opt = document.createElement('option');
-            opt.value = f.id;
-            opt.textContent = f.name;
-            tokenFolderSelect.appendChild(opt);
-        });
+        tokenFolderSelect.replaceChildren(
+            createEl('option', { value: '', text: uncategorizedText }),
+            ...folders.map(f => createEl('option', { value: f.id, text: f.name }))
+        );
         if (currentVal && folders.some(f => f.id === currentVal)) {
             tokenFolderSelect.value = currentVal;
         } else {
@@ -3334,7 +3534,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         if (tokenFolderOptions && tokenFolderTriggerText) {
-            tokenFolderOptions.innerHTML = '';
+            tokenFolderOptions.replaceChildren();
 
             const selectedVal = tokenFolderSelect.value;
             let activeLabel = uncategorizedText;
@@ -3348,13 +3548,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             const uncatLabel = document.createElement('span');
             uncatLabel.className = 'option-label';
             uncatLabel.textContent = uncategorizedText;
-            const uncatCheck = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-            uncatCheck.setAttribute('class', 'check-icon');
-            uncatCheck.setAttribute('width', '14');
-            uncatCheck.setAttribute('height', '14');
-            uncatCheck.setAttribute('viewBox', '0 0 24 24');
-            uncatCheck.setAttribute('fill', 'currentColor');
-            uncatCheck.innerHTML = '<path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>';
+            const uncatCheck = createSvg(14, 14, '0 0 24 24', [
+                ['path', { d: 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z' }]
+            ], { class: 'check-icon' });
 
             uncatOpt.appendChild(uncatDot);
             uncatOpt.appendChild(uncatLabel);
@@ -3381,13 +3577,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                 label.className = 'option-label';
                 label.textContent = f.name;
 
-                const check = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-                check.setAttribute('class', 'check-icon');
-                check.setAttribute('width', '14');
-                check.setAttribute('height', '14');
-                check.setAttribute('viewBox', '0 0 24 24');
-                check.setAttribute('fill', 'currentColor');
-                check.innerHTML = '<path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>';
+                const check = createSvg(14, 14, '0 0 24 24', [
+                    ['path', { d: 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z' }]
+                ], { class: 'check-icon' });
 
                 opt.appendChild(dot);
                 opt.appendChild(label);
@@ -3435,25 +3627,80 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
+    function handleImportedTokenFile(file) {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            const text = event.target.result;
+            tokenInput.value = text;
+            updateDetectedTokensBadge();
+            const tokens = parseTokensFromInput(text);
+            if (tokens.length === 0) {
+                errorMsg.textContent = getTranslation('addToken.noTokensFound') || 'No valid tokens found.';
+            } else {
+                errorMsg.textContent = '';
+            }
+        };
+        reader.readAsText(file);
+    }
+
     if (importTxtFile) {
+        const uploadTxtLabel = importTxtFile.closest('label');
+        if (uploadTxtLabel && IS_FIREFOX && !IS_STANDALONE_TAB) {
+            uploadTxtLabel.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const tabUrl = chrome.runtime.getURL('popup.html?view=add-token');
+                chrome.tabs.create({ url: tabUrl }, () => {
+                    window.close();
+                });
+            });
+        }
+
         importTxtFile.addEventListener('change', (e) => {
             const file = e.target.files && e.target.files[0];
-            if (!file) return;
-            const reader = new FileReader();
-            reader.onload = (event) => {
-                const text = event.target.result;
-                tokenInput.value = text;
-                updateDetectedTokensBadge();
-                const tokens = parseTokensFromInput(text);
-                if (tokens.length === 0) {
-                    errorMsg.textContent = getTranslation('addToken.noTokensFound') || 'No valid tokens found.';
-                } else {
-                    errorMsg.textContent = '';
-                }
-            };
-            reader.readAsText(file);
+            handleImportedTokenFile(file);
             importTxtFile.value = '';
         });
+    }
+
+    if (tokenInput) {
+        tokenInput.addEventListener('dragover', (e) => {
+            if (e.dataTransfer && e.dataTransfer.types && Array.from(e.dataTransfer.types).includes('Files')) {
+                e.preventDefault();
+                tokenInput.classList.add('file-drag-over');
+            }
+        });
+        tokenInput.addEventListener('dragleave', () => {
+            tokenInput.classList.remove('file-drag-over');
+        });
+        tokenInput.addEventListener('drop', (e) => {
+            tokenInput.classList.remove('file-drag-over');
+            const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+            if (file) {
+                e.preventDefault();
+                handleImportedTokenFile(file);
+            }
+        });
+    }
+
+    function openAddTokenForm() {
+        if (bulkAddAutoCloseTimer) {
+            clearTimeout(bulkAddAutoCloseTimer);
+            bulkAddAutoCloseTimer = null;
+        }
+        closeAddAccountModal();
+        setBulkAddCompactMode(false);
+        addTokenForm.style.display = 'flex';
+        footerActions.style.display = 'none';
+        populateTokenFolderSelect();
+        updateDetectedTokensBadge();
+        if (addTokenProgressContainer) addTokenProgressContainer.style.display = 'none';
+        errorMsg.textContent = '';
+        errorMsg.style.color = '';
+        saveTokenBtn.disabled = false;
+        tokenInput.disabled = false;
+        tokenInput.focus();
     }
 
     showAddBtn.addEventListener('click', () => {
@@ -3475,24 +3722,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     if (addViaTokenBtn) {
-        addViaTokenBtn.addEventListener('click', () => {
-            if (bulkAddAutoCloseTimer) {
-                clearTimeout(bulkAddAutoCloseTimer);
-                bulkAddAutoCloseTimer = null;
-            }
-            closeAddAccountModal();
-            setBulkAddCompactMode(false);
-            addTokenForm.style.display = 'flex';
-            footerActions.style.display = 'none';
-            populateTokenFolderSelect();
-            updateDetectedTokensBadge();
-            if (addTokenProgressContainer) addTokenProgressContainer.style.display = 'none';
-            errorMsg.textContent = '';
-            errorMsg.style.color = '';
-            saveTokenBtn.disabled = false;
-            tokenInput.disabled = false;
-            tokenInput.focus();
-        });
+        addViaTokenBtn.addEventListener('click', openAddTokenForm);
     }
 
     function isSameDiscordLoginUrl(tabUrl) {
@@ -3536,11 +3766,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     if (addViaLoginBtn) {
-        addViaLoginBtn.addEventListener('click', () => {
+        addViaLoginBtn.addEventListener('click', async () => {
             addViaLoginBtn.disabled = true;
             if (addViaTokenBtn) addViaTokenBtn.disabled = true;
             const titleEl = addViaLoginBtn.querySelector('.add-account-option-title');
             if (titleEl) titleEl.textContent = getTranslation('addAccount.openingLogin') || 'Opening Discord Login...';
+            const resetBtnState = () => {
+                addViaLoginBtn.disabled = false;
+                if (addViaTokenBtn) addViaTokenBtn.disabled = false;
+                if (titleEl) titleEl.textContent = getTranslation('addAccount.viaLogin') || 'Add via Discord Login';
+            };
+            const hasPerms = await ensureDiscordHostPermissions(true);
+            if (!hasPerms) {
+                resetBtnState();
+                return;
+            }
             chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
                 const activeTab = Array.isArray(tabs) ? tabs[0] : null;
                 const tabId = activeTab && typeof activeTab.id === 'number' && activeTab.id >= 0 ? activeTab.id : null;
@@ -3550,12 +3790,14 @@ document.addEventListener('DOMContentLoaded', async () => {
                     openInNewTab
                 }, (response) => {
                     if (chrome.runtime.lastError || !response || !response.success) {
-                        addViaLoginBtn.disabled = false;
-                        if (addViaTokenBtn) addViaTokenBtn.disabled = false;
-                        if (titleEl) titleEl.textContent = getTranslation('addAccount.viaLogin') || 'Add via Discord Login';
+                        resetBtnState();
                         return;
                     }
-                    window.close();
+                    if (!IS_STANDALONE_TAB) {
+                        window.close();
+                    } else {
+                        resetBtnState();
+                    }
                 });
             });
         });
@@ -3883,48 +4125,52 @@ document.addEventListener('DOMContentLoaded', async () => {
         return map[clean] || String(loc).toUpperCase();
     }
 
-    function getLocaleFlagSvg(loc) {
-        if (!loc) return '';
+    const LOCALE_FLAG_SHAPES = {
+        'tr': [['rect', { width: 640, height: 480, fill: '#E30A17' }], ['circle', { cx: 230, cy: 240, r: 140, fill: '#ffffff' }], ['circle', { cx: 265, cy: 240, r: 112, fill: '#E30A17' }], ['path', { d: 'M342.3 216.7l15.6 48-40.8-29.6-40.8 29.6 15.6-48-40.8-29.7h50.4l15.6-48 15.6 48h50.4z', fill: '#ffffff' }]],
+        'en-us': [['path', { fill: '#bd3d44', d: 'M0 0h640v480H0z' }], ['path', { fill: '#fff', d: 'M0 36.9h640v36.9H0zm0 73.8h640v36.9H0zm0 73.9h640v36.9H0zm0 73.8h640v36.9H0zm0 73.9h640v36.9H0zm0 73.8h640v36.9H0z' }], ['path', { fill: '#192f5d', d: 'M0 0h280v258.5H0z' }]],
+        'en-gb': [['path', { fill: '#012169', d: 'M0 0h640v480H0z' }], ['path', { fill: '#FFF', d: 'm75 0 245 184L565 0h75v60L440 240l200 150v90h-75L320 296 75 480H0v-60l200-150L0 120V0z' }], ['path', { fill: '#C8102E', d: 'm424 288 216 162v30h-40L384 318zM640 0v30L424 192l40 30L640 72zM0 450l216-162-40-30L0 408zM176 192 0 60V0l216 162z' }], ['path', { fill: '#FFF', d: 'M240 0h160v480H240zM0 160h640v160H0z' }], ['path', { fill: '#C8102E', d: 'M280 0h80v480h-80zM0 200h640v80H0z' }]],
+        'de': [['rect', { width: 640, height: 160, y: 0, fill: '#000000' }], ['rect', { width: 640, height: 160, y: 160, fill: '#DD0000' }], ['rect', { width: 640, height: 160, y: 320, fill: '#FFCC00' }]],
+        'es': [['rect', { width: 640, height: 120, y: 0, fill: '#AA151B' }], ['rect', { width: 640, height: 240, y: 120, fill: '#F1BF00' }], ['rect', { width: 640, height: 120, y: 360, fill: '#AA151B' }]],
+        'fr': [['rect', { width: 213.3, height: 480, x: 0, fill: '#002395' }], ['rect', { width: 213.3, height: 480, x: 213.3, fill: '#ffffff' }], ['rect', { width: 213.3, height: 480, x: 426.6, fill: '#ED2939' }]],
+        'pt': [['rect', { width: 256, height: 480, fill: '#046A38' }], ['rect', { width: 384, height: 480, x: 256, fill: '#DA291C' }], ['circle', { cx: 256, cy: 240, r: 90, fill: '#FFC72C' }], ['circle', { cx: 256, cy: 240, r: 75, fill: '#DA291C' }]],
+        'pt-br': [['rect', { width: 640, height: 480, fill: '#009c3b' }], ['path', { fill: '#ffdf00', d: 'M320 40L600 240 320 440 40 240z' }], ['circle', { cx: 320, cy: 240, r: 105, fill: '#002776' }]],
+        'ru': [['rect', { width: 640, height: 160, y: 0, fill: '#ffffff' }], ['rect', { width: 640, height: 160, y: 160, fill: '#0039A6' }], ['rect', { width: 640, height: 160, y: 320, fill: '#D52B1E' }]],
+        'it': [['rect', { width: 213.3, height: 480, fill: '#009246' }], ['rect', { width: 213.3, height: 480, x: 213.3, fill: '#ffffff' }], ['rect', { width: 213.3, height: 480, x: 426.6, fill: '#ce2b37' }]],
+        'ja': [['rect', { width: 640, height: 480, fill: '#ffffff' }], ['circle', { cx: 320, cy: 240, r: 144, fill: '#bc002d' }]],
+        'ko': [['rect', { width: 640, height: 480, fill: '#ffffff' }], ['circle', { cx: 320, cy: 240, r: 120, fill: '#c60c30' }], ['path', { d: 'M200 240a120 120 0 0 0 240 0c0-66.27-53.73-60-120-60s-120 60-120 60z', fill: '#003478' }]],
+        'zh-cn': [['rect', { width: 640, height: 480, fill: '#de2910' }], ['polygon', { fill: '#ffde00', points: '120,60 148,146 76,93 164,93 92,146' }]],
+        'pl': [['rect', { width: 640, height: 240, fill: '#ffffff' }], ['rect', { width: 640, height: 240, y: 240, fill: '#dc143c' }]],
+        'uk': [['rect', { width: 640, height: 240, fill: '#0057b7' }], ['rect', { width: 640, height: 240, y: 240, fill: '#ffd700' }]],
+        'nl': [['rect', { width: 640, height: 160, fill: '#AE1C28' }], ['rect', { width: 640, height: 160, y: 160, fill: '#ffffff' }], ['rect', { width: 640, height: 160, y: 320, fill: '#21468B' }]],
+        'sv-se': [['rect', { width: 640, height: 480, fill: '#005293' }], ['rect', { width: 106.7, height: 480, x: 186.7, fill: '#fecb00' }], ['rect', { width: 640, height: 96, y: 192, fill: '#fecb00' }]],
+        'da': [['rect', { width: 640, height: 480, fill: '#c8102e' }], ['rect', { width: 68.6, height: 480, x: 182.9, fill: '#ffffff' }], ['rect', { width: 640, height: 68.6, y: 205.7, fill: '#ffffff' }]],
+        'fi': [['rect', { width: 640, height: 480, fill: '#ffffff' }], ['rect', { width: 106.7, height: 480, x: 186.7, fill: '#003580' }], ['rect', { width: 640, height: 106.7, y: 186.7, fill: '#003580' }]],
+        'no': [['rect', { width: 640, height: 480, fill: '#ba0c2f' }], ['path', { stroke: '#fff', 'stroke-width': 120, d: 'M0 240h640M200 0v480' }], ['path', { stroke: '#00205b', 'stroke-width': 60, d: 'M0 240h640M200 0v480' }]],
+        'el': [['rect', { width: 640, height: 480, fill: '#005bae' }], ['path', { stroke: '#fff', 'stroke-width': 53.3, d: 'M0 80h640M0 186.7h640M0 293.3h640M0 400h640M0 0h266.7v266.7H0z' }], ['path', { stroke: '#fff', 'stroke-width': 53.3, d: 'M133.3 0v266.7M0 133.3h266.7' }]],
+        'ro': [['rect', { width: 213.3, height: 480, fill: '#002B7F' }], ['rect', { width: 213.3, height: 480, x: 213.3, fill: '#FCD116' }], ['rect', { width: 213.3, height: 480, x: 426.6, fill: '#CE1126' }]],
+        'hu': [['rect', { width: 640, height: 160, fill: '#CE2939' }], ['rect', { width: 640, height: 160, y: 160, fill: '#ffffff' }], ['rect', { width: 640, height: 160, y: 320, fill: '#477050' }]],
+        'cs': [['rect', { width: 640, height: 240, fill: '#ffffff' }], ['rect', { width: 640, height: 240, y: 240, fill: '#d7141a' }], ['polygon', { fill: '#11457e', points: '0,0 320,240 0,480' }]],
+        'vi': [['rect', { width: 640, height: 480, fill: '#da251d' }], ['polygon', { fill: '#ffff00', points: '320,80 367,225 519,225 396,314 443,459 320,370 197,459 244,314 121,225 273,225' }]],
+        'th': [['rect', { width: 640, height: 80, fill: '#A51931' }], ['rect', { width: 640, height: 80, y: 80, fill: '#F4F5F8' }], ['rect', { width: 640, height: 160, y: 160, fill: '#2D2A4A' }], ['rect', { width: 640, height: 80, y: 320, fill: '#F4F5F8' }], ['rect', { width: 640, height: 80, y: 400, fill: '#A51931' }]],
+        'id': [['rect', { width: 640, height: 240, fill: '#e70011' }], ['rect', { width: 640, height: 240, y: 240, fill: '#ffffff' }]],
+        'bg': [['rect', { width: 640, height: 160, fill: '#ffffff' }], ['rect', { width: 640, height: 160, y: 160, fill: '#00966E' }], ['rect', { width: 640, height: 160, y: 320, fill: '#D62612' }]],
+        'hr': [['rect', { width: 640, height: 160, fill: '#ff0000' }], ['rect', { width: 640, height: 160, y: 160, fill: '#ffffff' }], ['rect', { width: 640, height: 160, y: 320, fill: '#171796' }]],
+        'lt': [['rect', { width: 640, height: 160, fill: '#FDB913' }], ['rect', { width: 640, height: 160, y: 160, fill: '#006A44' }], ['rect', { width: 640, height: 160, y: 320, fill: '#C1272D' }]]
+    };
+    LOCALE_FLAG_SHAPES['es-es'] = LOCALE_FLAG_SHAPES['es'];
+    LOCALE_FLAG_SHAPES['es-419'] = LOCALE_FLAG_SHAPES['es'];
+    LOCALE_FLAG_SHAPES['zh-tw'] = LOCALE_FLAG_SHAPES['zh-cn'];
+
+    function createLocaleFlagSvg(loc) {
+        if (!loc) return null;
         const clean = String(loc).toLowerCase().trim();
-        const flagSvgs = {
-            'tr': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="480" fill="#E30A17"/><circle cx="230" cy="240" r="140" fill="#ffffff"/><circle cx="265" cy="240" r="112" fill="#E30A17"/><path d="M342.3 216.7l15.6 48-40.8-29.6-40.8 29.6 15.6-48-40.8-29.7h50.4l15.6-48 15.6 48h50.4z" fill="#ffffff"/></svg>',
-            'en-us': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><path fill="#bd3d44" d="M0 0h640v480H0z"/><path fill="#fff" d="M0 36.9h640v36.9H0zm0 73.8h640v36.9H0zm0 73.9h640v36.9H0zm0 73.8h640v36.9H0zm0 73.9h640v36.9H0zm0 73.8h640v36.9H0z"/><path fill="#192f5d" d="M0 0h280v258.5H0z"/></svg>',
-            'en-gb': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><path fill="#012169" d="M0 0h640v480H0z"/><path fill="#FFF" d="m75 0 245 184L565 0h75v60L440 240l200 150v90h-75L320 296 75 480H0v-60l200-150L0 120V0z"/><path fill="#C8102E" d="m424 288 216 162v30h-40L384 318zM640 0v30L424 192l40 30L640 72zM0 450l216-162-40-30L0 408zM176 192 0 60V0l216 162z"/><path fill="#FFF" d="M240 0h160v480H240zM0 160h640v160H0z"/><path fill="#C8102E" d="M280 0h80v480h-80zM0 200h640v80H0z"/></svg>',
-            'de': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="160" y="0" fill="#000000"/><rect width="640" height="160" y="160" fill="#DD0000"/><rect width="640" height="160" y="320" fill="#FFCC00"/></svg>',
-            'es': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="120" y="0" fill="#AA151B"/><rect width="640" height="240" y="120" fill="#F1BF00"/><rect width="640" height="120" y="360" fill="#AA151B"/></svg>',
-            'es-es': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="120" y="0" fill="#AA151B"/><rect width="640" height="240" y="120" fill="#F1BF00"/><rect width="640" height="120" y="360" fill="#AA151B"/></svg>',
-            'es-419': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="120" y="0" fill="#AA151B"/><rect width="640" height="240" y="120" fill="#F1BF00"/><rect width="640" height="120" y="360" fill="#AA151B"/></svg>',
-            'fr': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="213.3" height="480" x="0" fill="#002395"/><rect width="213.3" height="480" x="213.3" fill="#ffffff"/><rect width="213.3" height="480" x="426.6" fill="#ED2939"/></svg>',
-            'pt': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="256" height="480" fill="#046A38"/><rect width="384" height="480" x="256" fill="#DA291C"/><circle cx="256" cy="240" r="90" fill="#FFC72C"/><circle cx="256" cy="240" r="75" fill="#DA291C"/></svg>',
-            'pt-br': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="480" fill="#009c3b"/><path fill="#ffdf00" d="M320 40L600 240 320 440 40 240z"/><circle cx="320" cy="240" r="105" fill="#002776"/></svg>',
-            'ru': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="160" y="0" fill="#ffffff"/><rect width="640" height="160" y="160" fill="#0039A6"/><rect width="640" height="160" y="320" fill="#D52B1E"/></svg>',
-            'it': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="213.3" height="480" fill="#009246"/><rect width="213.3" height="480" x="213.3" fill="#ffffff"/><rect width="213.3" height="480" x="426.6" fill="#ce2b37"/></svg>',
-            'ja': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="480" fill="#ffffff"/><circle cx="320" cy="240" r="144" fill="#bc002d"/></svg>',
-            'ko': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="480" fill="#ffffff"/><circle cx="320" cy="240" r="120" fill="#c60c30"/><path d="M200 240a120 120 0 0 0 240 0c0-66.27-53.73-60-120-60s-120 60-120 60z" fill="#003478"/></svg>',
-            'zh-cn': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="480" fill="#de2910"/><polygon fill="#ffde00" points="120,60 148,146 76,93 164,93 92,146"/></svg>',
-            'zh-tw': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="480" fill="#de2910"/><polygon fill="#ffde00" points="120,60 148,146 76,93 164,93 92,146"/></svg>',
-            'pl': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="240" fill="#ffffff"/><rect width="640" height="240" y="240" fill="#dc143c"/></svg>',
-            'uk': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="240" fill="#0057b7"/><rect width="640" height="240" y="240" fill="#ffd700"/></svg>',
-            'nl': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="160" fill="#AE1C28"/><rect width="640" height="160" y="160" fill="#ffffff"/><rect width="640" height="160" y="320" fill="#21468B"/></svg>',
-            'sv-se': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="480" fill="#005293"/><rect width="106.7" height="480" x="186.7" fill="#fecb00"/><rect width="640" height="96" y="192" fill="#fecb00"/></svg>',
-            'da': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="480" fill="#c8102e"/><rect width="68.6" height="480" x="182.9" fill="#ffffff"/><rect width="640" height="68.6" y="205.7" fill="#ffffff"/></svg>',
-            'fi': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="480" fill="#ffffff"/><rect width="106.7" height="480" x="186.7" fill="#003580"/><rect width="640" height="106.7" y="186.7" fill="#003580"/></svg>',
-            'no': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="480" fill="#ba0c2f"/><path stroke="#fff" stroke-width="120" d="M0 240h640M200 0v480"/><path stroke="#00205b" stroke-width="60" d="M0 240h640M200 0v480"/></svg>',
-            'el': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="480" fill="#005bae"/><path stroke="#fff" stroke-width="53.3" d="M0 80h640M0 186.7h640M0 293.3h640M0 400h640M0 0h266.7v266.7H0z"/><path stroke="#fff" stroke-width="53.3" d="M133.3 0v266.7M0 133.3h266.7"/></svg>',
-            'ro': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="213.3" height="480" fill="#002B7F"/><rect width="213.3" height="480" x="213.3" fill="#FCD116"/><rect width="213.3" height="480" x="426.6" fill="#CE1126"/></svg>',
-            'hu': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="160" fill="#CE2939"/><rect width="640" height="160" y="160" fill="#ffffff"/><rect width="640" height="160" y="320" fill="#477050"/></svg>',
-            'cs': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="240" fill="#ffffff"/><rect width="640" height="240" y="240" fill="#d7141a"/><polygon fill="#11457e" points="0,0 320,240 0,480"/></svg>',
-            'vi': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="480" fill="#da251d"/><polygon fill="#ffff00" points="320,80 367,225 519,225 396,314 443,459 320,370 197,459 244,314 121,225 273,225"/></svg>',
-            'th': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="80" fill="#A51931"/><rect width="640" height="80" y="80" fill="#F4F5F8"/><rect width="640" height="160" y="160" fill="#2D2A4A"/><rect width="640" height="80" y="320" fill="#F4F5F8"/><rect width="640" height="80" y="400" fill="#A51931"/></svg>',
-            'id': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="240" fill="#e70011"/><rect width="640" height="240" y="240" fill="#ffffff"/></svg>',
-            'bg': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="160" fill="#ffffff"/><rect width="640" height="160" y="160" fill="#00966E"/><rect width="640" height="160" y="320" fill="#D62612"/></svg>',
-            'hr': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="160" fill="#ff0000"/><rect width="640" height="160" y="160" fill="#ffffff"/><rect width="640" height="160" y="320" fill="#171796"/></svg>',
-            'lt': '<svg class="flag-icon" width="16" height="12" viewBox="0 0 640 480"><rect width="640" height="160" fill="#FDB913"/><rect width="640" height="160" y="160" fill="#006A44"/><rect width="640" height="160" y="320" fill="#C1272D"/></svg>'
-        };
-        if (flagSvgs[clean]) return flagSvgs[clean];
-        const prefix = clean.split('-')[0];
-        if (prefix === 'en') return flagSvgs['en-us'];
-        return flagSvgs[prefix] || '';
+        let shapes = LOCALE_FLAG_SHAPES[clean];
+        if (!shapes) {
+            const prefix = clean.split('-')[0];
+            shapes = prefix === 'en' ? LOCALE_FLAG_SHAPES['en-us'] : LOCALE_FLAG_SHAPES[prefix];
+        }
+        if (!shapes) return null;
+        return createSvg(16, 12, '0 0 640 480', shapes, { class: 'flag-icon', fill: 'none' });
     }
 
     function getFriendlyNitroName(account) {
@@ -4012,24 +4258,27 @@ document.addEventListener('DOMContentLoaded', async () => {
         const badgesContainer = document.getElementById('accountDetailsBadges');
         if (!badgesContainer || !acc) return;
         const badgeData = getAccountBadgesSplit(acc);
-        const visibleHtml = badgeData.visible
-            .map(b => `<img src="${b.icon}" class="badge-icon" data-badge-id="${escapeHtml(b.id)}" alt="${escapeHtml(b.name)}">`)
-            .join('');
-        let hiddenHtml = '';
+        const visibleNodes = badgeData.visible.map(b => createEl('img', {
+            src: b.icon,
+            className: 'badge-icon',
+            alt: b.name || '',
+            dataset: { badgeId: b.id }
+        }));
+        let hiddenGroupEl = null;
         if (badgeData.hidden.length > 0) {
-            const hiddenIcons = badgeData.hidden
-                .map(b => `<img src="${b.icon}" class="badge-icon hidden-badge-icon" data-badge-id="${escapeHtml(b.id)}" alt="${escapeHtml(b.name)}">`)
-                .join('');
-            hiddenHtml = `
-                <div class="account-details-hidden-badges">
-                    <svg class="account-details-hidden-eye" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                        <path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46A11.804 11.804 0 001 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z"/>
-                    </svg>
-                    ${hiddenIcons}
-                </div>
-            `;
+            hiddenGroupEl = createEl('div', { className: 'account-details-hidden-badges' },
+                createSvg(12, 12, '0 0 24 24', [
+                    ['path', { d: 'M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46A11.804 11.804 0 001 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z' }]
+                ], { class: 'account-details-hidden-eye', 'aria-hidden': 'true' }),
+                badgeData.hidden.map(b => createEl('img', {
+                    src: b.icon,
+                    className: 'badge-icon hidden-badge-icon',
+                    alt: b.name || '',
+                    dataset: { badgeId: b.id }
+                }))
+            );
         }
-        badgesContainer.innerHTML = visibleHtml + hiddenHtml;
+        badgesContainer.replaceChildren(...visibleNodes, ...(hiddenGroupEl ? [hiddenGroupEl] : []));
         bindBadgeContainerData(badgesContainer, acc, [...badgeData.visible, ...badgeData.hidden]);
     }
 
@@ -4251,12 +4500,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             localeEl.textContent = getFriendlyLocaleName(account.locale);
         }
         if (localeFlagEl) {
-            const flagSvg = getLocaleFlagSvg(account.locale);
-            if (flagSvg) {
-                localeFlagEl.innerHTML = flagSvg;
+            const flagSvgEl = createLocaleFlagSvg(account.locale);
+            if (flagSvgEl) {
+                localeFlagEl.replaceChildren(flagSvgEl);
                 localeFlagEl.style.display = 'inline-flex';
             } else {
-                localeFlagEl.innerHTML = '';
+                localeFlagEl.replaceChildren();
                 localeFlagEl.style.display = 'none';
             }
         }
@@ -4287,18 +4536,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     function renderFolderDropdownOptions(acc) {
         const dropdown = document.getElementById('accountDetailsFolderDropdown');
         if (!dropdown) return;
-        dropdown.innerHTML = '';
+        dropdown.replaceChildren();
 
         const uncategorizedText = getTranslation('addToken.noFolder') || 'Uncategorized';
         const isUncategorized = !acc.folderId;
+        const createCheckSvg = () => createSvg(12, 12, '0 0 24 24', [
+            ['path', { d: 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z' }]
+        ], { class: 'folder-opt-check' });
 
-        const uncatEl = document.createElement('div');
-        uncatEl.className = `account-details-folder-option${isUncategorized ? ' active' : ''}`;
-        uncatEl.innerHTML = `
-            <span class="folder-dot"></span>
-            <span class="folder-opt-name">${uncategorizedText}</span>
-            ${isUncategorized ? '<svg class="folder-opt-check" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>' : ''}
-        `;
+        const uncatEl = createEl('div', {
+            className: `account-details-folder-option${isUncategorized ? ' active' : ''}`
+        },
+        createEl('span', { className: 'folder-dot' }),
+        createEl('span', { className: 'folder-opt-name', text: uncategorizedText }),
+        isUncategorized ? createCheckSvg() : null);
         uncatEl.addEventListener('click', (e) => {
             e.stopPropagation();
             changeAccountFolder(acc, null);
@@ -4307,13 +4558,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         folders.forEach(f => {
             const isActive = acc.folderId === f.id;
-            const optEl = document.createElement('div');
-            optEl.className = `account-details-folder-option${isActive ? ' active' : ''}`;
-            optEl.innerHTML = `
-                <span class="folder-dot ${f.color || 'blue'}"></span>
-                <span class="folder-opt-name">${escapeHtml(f.name)}</span>
-                ${isActive ? '<svg class="folder-opt-check" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>' : ''}
-            `;
+            const optEl = createEl('div', {
+                className: `account-details-folder-option${isActive ? ' active' : ''}`
+            },
+            createEl('span', { className: `folder-dot ${f.color || 'blue'}` }),
+            createEl('span', { className: 'folder-opt-name', text: f.name }),
+            isActive ? createCheckSvg() : null);
             optEl.addEventListener('click', (e) => {
                 e.stopPropagation();
                 changeAccountFolder(acc, f.id);
@@ -4390,26 +4640,37 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!eyeBtn) return;
         if (isDetailsTokenVisible) {
             eyeBtn.title = getTranslation('account.hideToken') || 'Hide Token';
-            eyeBtn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z"/></svg>`;
+            eyeBtn.replaceChildren(createSvg(15, 15, '0 0 24 24', [
+                ['path', { d: 'M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z' }]
+            ]));
         } else {
             eyeBtn.title = getTranslation('account.showToken') || 'Show Token';
-            eyeBtn.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>`;
+            eyeBtn.replaceChildren(createSvg(15, 15, '0 0 24 24', [
+                ['path', { d: 'M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z' }]
+            ]));
         }
     }
 
     function copyTextWithFeedback(text, buttonEl, originalKey) {
         if (!text || !buttonEl) return;
-        const origSvg = buttonEl.querySelector('svg');
-        const origHtml = origSvg ? origSvg.outerHTML : buttonEl.innerHTML;
+        const origNodes = Array.from(buttonEl.childNodes).map(n => n.cloneNode(true));
         const origTitle = buttonEl.title;
 
         const onSuccess = () => {
             buttonEl.classList.add('copied');
-            buttonEl.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+            buttonEl.replaceChildren(createSvg(14, 14, '0 0 24 24', [
+                ['polyline', { points: '20 6 9 17 4 12' }]
+            ], {
+                fill: 'none',
+                stroke: 'currentColor',
+                'stroke-width': '2.2',
+                'stroke-linecap': 'round',
+                'stroke-linejoin': 'round'
+            }));
             buttonEl.title = getTranslation('settings.copied') || 'Copied! ✔';
             setTimeout(() => {
                 buttonEl.classList.remove('copied');
-                buttonEl.innerHTML = origHtml;
+                buttonEl.replaceChildren(...origNodes.map(n => n.cloneNode(true)));
                 buttonEl.title = getTranslation(originalKey) || origTitle;
             }, 1500);
         };
@@ -4442,10 +4703,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const avatarWrap = document.getElementById('accountDetailsAvatarWrap');
         const overlay = document.getElementById('accountDetailsAvatarOverlay');
-        const origOverlayHtml = overlay ? overlay.innerHTML : '';
+        const origOverlayNodes = overlay ? Array.from(overlay.childNodes).map(n => n.cloneNode(true)) : [];
         const origTitle = avatarWrap ? avatarWrap.title : '';
 
-        const checkmarkSvg = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
         const copiedText = getTranslation('account.copied') || 'Copied!';
 
         const onSuccess = () => {
@@ -4454,7 +4714,15 @@ document.addEventListener('DOMContentLoaded', async () => {
                 avatarWrap.title = copiedText;
             }
             if (overlay) {
-                overlay.innerHTML = checkmarkSvg;
+                overlay.replaceChildren(createSvg(18, 18, '0 0 24 24', [
+                    ['polyline', { points: '20 6 9 17 4 12' }]
+                ], {
+                    fill: 'none',
+                    stroke: 'currentColor',
+                    'stroke-width': '2.8',
+                    'stroke-linecap': 'round',
+                    'stroke-linejoin': 'round'
+                }));
             }
 
             setTimeout(() => {
@@ -4463,7 +4731,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     avatarWrap.title = getTranslation('account.copyAvatarUrl') || origTitle;
                 }
                 if (overlay) {
-                    overlay.innerHTML = origOverlayHtml;
+                    overlay.replaceChildren(...origOverlayNodes.map(n => n.cloneNode(true)));
                 }
             }, 1500);
         };
@@ -4499,10 +4767,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const bannerEl = document.getElementById('accountDetailsBanner');
         const overlay = document.getElementById('accountDetailsBannerOverlay');
-        const origOverlayHtml = overlay ? overlay.innerHTML : '';
+        const origOverlayNodes = overlay ? Array.from(overlay.childNodes).map(n => n.cloneNode(true)) : [];
         const origTitle = bannerEl ? bannerEl.title : '';
 
-        const checkmarkSvg = `<svg class="banner-overlay-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
         const copiedText = getTranslation('account.copied') || 'Copied!';
 
         const onSuccess = () => {
@@ -4511,7 +4778,16 @@ document.addEventListener('DOMContentLoaded', async () => {
                 bannerEl.title = copiedText;
             }
             if (overlay) {
-                overlay.innerHTML = checkmarkSvg;
+                overlay.replaceChildren(createSvg(18, 18, '0 0 24 24', [
+                    ['polyline', { points: '20 6 9 17 4 12' }]
+                ], {
+                    class: 'banner-overlay-icon',
+                    fill: 'none',
+                    stroke: 'currentColor',
+                    'stroke-width': '2.8',
+                    'stroke-linecap': 'round',
+                    'stroke-linejoin': 'round'
+                }));
             }
 
             setTimeout(() => {
@@ -4520,7 +4796,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     bannerEl.title = getTranslation('account.copyBannerUrl') || origTitle;
                 }
                 if (overlay) {
-                    overlay.innerHTML = origOverlayHtml;
+                    overlay.replaceChildren(...origOverlayNodes.map(n => n.cloneNode(true)));
                 }
             }, 1500);
         };
@@ -4938,7 +5214,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         }, () => {
             openDiscordLoginInPopup(() => {
-                window.close();
+                if (!IS_STANDALONE_TAB) {
+                    window.close();
+                }
             });
         });
     }
@@ -4990,6 +5268,17 @@ document.addEventListener('DOMContentLoaded', async () => {
                 });
             }
         });
+    }
+
+    const rateAppLink = document.querySelector('.settings-link-btn[data-i18n-title="support.rateApp"]');
+    if (rateAppLink && IS_FIREFOX) {
+        if (FIREFOX_ADDON_URL) {
+            rateAppLink.href = FIREFOX_ADDON_URL;
+        } else {
+            rateAppLink.style.display = 'none';
+            const linksGrid = rateAppLink.closest('.settings-links-grid');
+            if (linksGrid) linksGrid.classList.add('three-items');
+        }
     }
 
     document.querySelectorAll('.settings-link-btn').forEach(link => {
@@ -5133,66 +5422,75 @@ document.addEventListener('DOMContentLoaded', async () => {
         const invalidAccs = allAccounts.filter(acc => acc && acc.invalid);
         if (invalidAccs.length === 0) {
             container.style.display = 'none';
-            container.innerHTML = '';
+            container.replaceChildren();
             return;
         }
 
         container.style.display = 'flex';
-        container.innerHTML = `
-            <div class="invalid-section-header">
-                <span class="invalid-section-title">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"></path>
-                    </svg>
-                    ${getTranslation('settings.invalidAccounts')} (${invalidAccs.length})
-                </span>
-                <button id="deleteAllInvalidBtn" class="btn-danger-subtle">
-                    ${getTranslation('settings.deleteAllInvalid')} (${invalidAccs.length})
-                </button>
-            </div>
-            <div class="invalid-accounts-list">
-                ${invalidAccs.map(acc => {
-                    const avatarUrl = getAccountAvatarUrl(acc, 64);
-                    return `
-                        <div class="invalid-account-item">
-                            <img src="${avatarUrl}" class="invalid-acc-avatar" alt="Avatar">
-                            <div class="invalid-acc-info">
-                                <div class="invalid-acc-name">${acc.global_name || acc.username || getTranslation('account.unknown')}</div>
-                                <div class="invalid-acc-sub">${getTranslation('settings.tokenExpired')}</div>
-                            </div>
-                            <button class="icon-btn-sm delete-invalid-single-btn" title="${getTranslation('account.delete')}" data-token="${acc.token}">
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                                    <path d="M15 3.999V2H9V3.999H3V5.999H21V3.999H15Z"></path>
-                                    <path d="M5 6.99902V18.999C5 20.101 5.897 20.999 7 20.999H17C18.103 20.999 19 20.101 19 18.999V6.99902H5ZM11 17H9V11H11V17ZM15 17H13V11H15V17Z"></path>
-                                </svg>
-                            </button>
-                        </div>
-                    `;
-                }).join('')}
-            </div>
-        `;
 
-        const deleteAllBtn = container.querySelector('#deleteAllInvalidBtn');
-        if (deleteAllBtn) {
-            deleteAllBtn.addEventListener('click', () => {
-                accounts = accounts.filter(acc => !acc.invalid);
-                chrome.storage.local.set({ discordAccounts: accounts }, () => {
-                    renderAccounts();
-                    loadSettingsStatus();
-                });
-            });
-        }
+        const deleteAllBtn = createEl('button', {
+            id: 'deleteAllInvalidBtn',
+            className: 'btn-danger-subtle',
+            text: `${getTranslation('settings.deleteAllInvalid')} (${invalidAccs.length})`
+        });
 
-        container.querySelectorAll('.delete-invalid-single-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const tokenToDelete = btn.dataset.token;
-                accounts = accounts.filter(acc => acc.token !== tokenToDelete);
-                chrome.storage.local.set({ discordAccounts: accounts }, () => {
-                    renderAccounts();
-                    loadSettingsStatus();
+        const headerEl = createEl('div', { className: 'invalid-section-header' },
+            createEl('span', { className: 'invalid-section-title' },
+                createSvg(14, 14, '0 0 24 24', [
+                    ['path', { d: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z' }]
+                ]),
+                `${getTranslation('settings.invalidAccounts')} (${invalidAccs.length})`
+            ),
+            deleteAllBtn
+        );
+
+        const listEl = createEl('div', { className: 'invalid-accounts-list' },
+            invalidAccs.map(acc => {
+                const avatarUrl = getAccountAvatarUrl(acc, 64);
+                const deleteSingleBtn = createEl('button', {
+                    className: 'icon-btn-sm delete-invalid-single-btn',
+                    title: getTranslation('account.delete'),
+                    dataset: { token: acc.token }
+                }, createSvg(14, 14, '0 0 24 24', [
+                    ['path', { d: 'M15 3.999V2H9V3.999H3V5.999H21V3.999H15Z' }],
+                    ['path', { d: 'M5 6.99902V18.999C5 20.101 5.897 20.999 7 20.999H17C18.103 20.999 19 20.101 19 18.999V6.99902H5ZM11 17H9V11H11V17ZM15 17H13V11H15V17Z' }]
+                ]));
+
+                deleteSingleBtn.addEventListener('click', () => {
+                    const tokenToDelete = deleteSingleBtn.dataset.token;
+                    accounts = accounts.filter(a => a.token !== tokenToDelete);
+                    chrome.storage.local.set({ discordAccounts: accounts }, () => {
+                        renderAccounts();
+                        loadSettingsStatus();
+                    });
                 });
+
+                return createEl('div', { className: 'invalid-account-item' },
+                    createEl('img', { src: avatarUrl, className: 'invalid-acc-avatar', alt: 'Avatar' }),
+                    createEl('div', { className: 'invalid-acc-info' },
+                        createEl('div', {
+                            className: 'invalid-acc-name',
+                            text: acc.global_name || acc.username || getTranslation('account.unknown')
+                        }),
+                        createEl('div', {
+                            className: 'invalid-acc-sub',
+                            text: getTranslation('settings.tokenExpired')
+                        })
+                    ),
+                    deleteSingleBtn
+                );
+            })
+        );
+
+        deleteAllBtn.addEventListener('click', () => {
+            accounts = accounts.filter(acc => !acc.invalid);
+            chrome.storage.local.set({ discordAccounts: accounts }, () => {
+                renderAccounts();
+                loadSettingsStatus();
             });
         });
+
+        container.replaceChildren(headerEl, listEl);
     }
 
     function formatDate(timestamp) {
@@ -5320,31 +5618,37 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function downloadFile(content, fileName, contentType) {
-        const a = document.createElement('a');
         const file = new Blob([content], { type: contentType });
-        a.href = URL.createObjectURL(file);
+        const url = URL.createObjectURL(file);
+        const a = document.createElement('a');
+        a.href = url;
         a.download = fileName;
+        a.style.display = 'none';
+        document.body.appendChild(a);
         a.click();
-        URL.revokeObjectURL(a.href);
+        document.body.removeChild(a);
+        setTimeout(() => {
+            try { URL.revokeObjectURL(url); } catch (e) { }
+        }, 10000);
     }
 
     const langSelect = document.getElementById('langSelect');
     const customLangSelect = document.getElementById('customLangSelect');
 
-    const langMap = {
-        'en': { name: 'English', flagSvg: '<svg class="flag-icon" width="18" height="13" viewBox="0 0 640 480"><path fill="#bd3d44" d="M0 0h640v480H0z"/><path fill="#fff" d="M0 36.9h640v36.9H0zm0 73.8h640v36.9H0zm0 73.9h640v36.9H0zm0 73.8h640v36.9H0zm0 73.9h640v36.9H0zm0 73.8h640v36.9H0z"/><path fill="#192f5d" d="M0 0h280v258.5H0z"/></svg>' },
-        'tr': { name: 'Türkçe', flagSvg: '<svg class="flag-icon" width="18" height="13" viewBox="0 0 640 480"><rect width="640" height="480" fill="#E30A17"/><circle cx="230" cy="240" r="140" fill="#ffffff"/><circle cx="265" cy="240" r="112" fill="#E30A17"/><path d="M342.3 216.7l15.6 48-40.8-29.6-40.8 29.6 15.6-48-40.8-29.7h50.4l15.6-48 15.6 48h50.4z" fill="#ffffff"/></svg>' },
-        'de': { name: 'Deutsch', flagSvg: '<svg class="flag-icon" width="18" height="13" viewBox="0 0 640 480"><rect width="640" height="160" y="0" fill="#000000"/><rect width="640" height="160" y="160" fill="#DD0000"/><rect width="640" height="160" y="320" fill="#FFCC00"/></svg>' },
-        'es': { name: 'Español', flagSvg: '<svg class="flag-icon" width="18" height="13" viewBox="0 0 640 480"><rect width="640" height="120" y="0" fill="#AA151B"/><rect width="640" height="240" y="120" fill="#F1BF00"/><rect width="640" height="120" y="360" fill="#AA151B"/></svg>' },
-        'fr': { name: 'Français', flagSvg: '<svg class="flag-icon" width="18" height="13" viewBox="0 0 640 480"><rect width="213.3" height="480" x="0" fill="#002395"/><rect width="213.3" height="480" x="213.3" fill="#ffffff"/><rect width="213.3" height="480" x="426.6" fill="#ED2939"/></svg>' },
-        'pt': { name: 'Português', flagSvg: '<svg class="flag-icon" width="18" height="13" viewBox="0 0 640 480"><rect width="256" height="480" fill="#046A38"/><rect width="384" height="480" x="256" fill="#DA291C"/><circle cx="256" cy="240" r="90" fill="#FFC72C"/><circle cx="256" cy="240" r="75" fill="#DA291C"/></svg>' },
-        'ru': { name: 'Русский', flagSvg: '<svg class="flag-icon" width="18" height="13" viewBox="0 0 640 480"><rect width="640" height="160" y="0" fill="#ffffff"/><rect width="640" height="160" y="160" fill="#0039A6"/><rect width="640" height="160" y="320" fill="#D52B1E"/></svg>' },
-        'it': { name: 'Italiano', flagSvg: '<svg class="flag-icon" width="18" height="13" viewBox="0 0 640 480"><rect width="213.3" height="480" fill="#009246"/><rect width="213.3" height="480" x="213.3" fill="#ffffff"/><rect width="213.3" height="480" x="426.6" fill="#ce2b37"/></svg>' },
-        'ja': { name: '日本語', flagSvg: '<svg class="flag-icon" width="18" height="13" viewBox="0 0 640 480"><rect width="640" height="480" fill="#ffffff"/><circle cx="320" cy="240" r="144" fill="#bc002d"/></svg>' },
-        'ko': { name: '한국어', flagSvg: '<svg class="flag-icon" width="18" height="13" viewBox="0 0 640 480"><rect width="640" height="480" fill="#ffffff"/><path fill="#cd2e3a" d="M320 120a120 120 0 01120 120c0 66.27-53.73 120-120 120a60 60 0 110-120 60 60 0 000-120z"/><path fill="#0047a0" d="M320 360a120 120 0 01-120-120c0-66.27 53.73-120 120-120a60 60 0 110 120 60 60 0 000 120z"/></svg>' },
-        'pl': { name: 'Polski', flagSvg: '<svg class="flag-icon" width="18" height="13" viewBox="0 0 640 480"><rect width="640" height="240" fill="#ffffff"/><rect width="640" height="240" y="240" fill="#dc143c"/></svg>' },
-        'zh': { name: '简体中文', flagSvg: '<svg class="flag-icon" width="18" height="13" viewBox="0 0 640 480"><rect width="640" height="480" fill="#de2910"/><path fill="#ffde00" d="M160 80l24.7 76h79.9l-64.6 47 24.7 76-64.7-47-64.7 47 24.7-76-64.6-47h79.9z"/></svg>' },
-        'uk': { name: 'Українська', flagSvg: '<svg class="flag-icon" width="18" height="13" viewBox="0 0 640 480"><rect width="640" height="240" fill="#0057b7"/><rect width="640" height="240" y="240" fill="#ffd700"/></svg>' }
+    const langNames = {
+        'en': 'English',
+        'tr': 'Türkçe',
+        'de': 'Deutsch',
+        'es': 'Español',
+        'fr': 'Français',
+        'pt': 'Português',
+        'ru': 'Русский',
+        'it': 'Italiano',
+        'ja': '日本語',
+        'ko': '한국어',
+        'pl': 'Polski',
+        'zh': '简体中文',
+        'uk': 'Українська'
     };
 
     window.updateCustomLangSelect = function(langValue) {
@@ -5353,9 +5657,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         const triggerFlag = customLangSelect.querySelector('.lang-flag');
         const options = customLangSelect.querySelectorAll('.custom-option');
 
-        const langData = langMap[langValue] || langMap['en'];
-        if (triggerText) triggerText.textContent = langData.name;
-        if (triggerFlag) triggerFlag.innerHTML = langData.flagSvg;
+        const langName = langNames[langValue] || langNames['en'];
+        if (triggerText) triggerText.textContent = langName;
+        if (triggerFlag) {
+            const matchingOption = Array.from(options).find(opt => opt.dataset.value === (langNames[langValue] ? langValue : 'en'));
+            const sourceSvg = matchingOption ? matchingOption.querySelector('.lang-flag svg') : null;
+            if (sourceSvg) {
+                triggerFlag.replaceChildren(sourceSvg.cloneNode(true));
+            }
+        }
 
         options.forEach(opt => {
             if (opt.dataset.value === langValue) {

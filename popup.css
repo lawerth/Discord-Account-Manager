@@ -642,6 +642,91 @@ body {
     border: 1px solid var(--border-subtle);
 }
 
+html.is-firefox:not(.standalone-tab),
+html.is-firefox:not(.standalone-tab) body {
+    border-radius: 0;
+}
+
+html.standalone-tab {
+    width: 100%;
+    height: 100%;
+    min-height: 100vh;
+    border-radius: 0;
+    background-color: var(--bg-tertiary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+html.standalone-tab body {
+    position: relative;
+    width: 410px;
+    height: 520px;
+    border-radius: 16px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+}
+
+html.standalone-tab .confirm-modal-overlay {
+    position: absolute;
+}
+
+html.standalone-tab .badges-modal-card {
+    max-height: 492px;
+}
+
+html.is-mobile,
+html.is-mobile body,
+html.is-mobile.standalone-tab,
+html.is-mobile.standalone-tab body {
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    min-height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+}
+
+html.is-mobile .container {
+    max-height: none;
+    padding: 12px;
+    gap: 12px;
+}
+
+html.is-mobile .badges-modal-card {
+    width: 100%;
+    height: calc(100dvh - 20px);
+    max-height: calc(100dvh - 20px);
+}
+
+html.is-mobile .badges-modal-sidebar {
+    width: 108px;
+    padding: 10px 6px;
+}
+
+html.is-mobile .account-details-card {
+    max-width: none;
+    width: calc(100% - 16px);
+    max-height: calc(100dvh - 24px);
+}
+
+html.is-mobile .footer-actions {
+    gap: 6px;
+}
+
+html.is-mobile .footer-actions .btn {
+    min-width: 0;
+    padding-left: 8px;
+    padding-right: 8px;
+    font-size: 12.5px;
+}
+
+html.is-mobile .footer-actions #deleteAllBtn {
+    width: 40px;
+    padding: 0;
+}
+
 .container {
     padding: 16px;
     display: flex;
@@ -822,6 +907,8 @@ body {
     overflow-y: auto;
     padding: 2px 4px 4px 0px;
     scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .account-list::-webkit-scrollbar {
@@ -1168,6 +1255,8 @@ body {
     flex-direction: column;
     gap: 10px;
     overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .badges-modal-sidebar::-webkit-scrollbar,
@@ -1297,6 +1386,8 @@ body {
     display: flex;
     flex-direction: column;
     gap: 12px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .badges-detail-hero {
@@ -1623,6 +1714,8 @@ body {
     flex-direction: column;
     gap: 14px;
     scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .settings-content::-webkit-scrollbar {
@@ -2571,6 +2664,8 @@ body {
     max-height: 168px;
     overflow-y: auto;
     overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 
@@ -2614,6 +2709,10 @@ body {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
+}
+
+.settings-links-grid.three-items .settings-link-btn:last-child {
+    grid-column: 1 / -1;
 }
 
 .settings-link-btn {
@@ -2814,6 +2913,12 @@ input[type="password"]:focus {
     box-shadow: 0 0 0 3px rgba(88, 101, 242, 0.2);
 }
 
+textarea#tokenInput.file-drag-over {
+    border-color: var(--brand-experiment);
+    background-color: var(--bg-secondary);
+    box-shadow: 0 0 0 3px rgba(88, 101, 242, 0.25);
+}
+
 .token-folder-row {
     display: flex;
     align-items: center;
@@ -2879,6 +2984,8 @@ input[type="password"]:focus {
     right: 0;
     max-height: 160px;
     overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
     background: var(--bg-secondary);
     border: 1px solid var(--border-subtle);
     border-radius: 12px;
@@ -3374,6 +3481,7 @@ input[type="password"]:focus {
     transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease;
     user-select: none;
     -webkit-user-drag: none;
+    touch-action: none;
     padding: 3px;
     border-radius: 6px;
     flex-shrink: 0;
@@ -3905,6 +4013,8 @@ body.dragging-active * {
     width: calc(100% - 32px);
     max-height: 480px;
     overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
     padding: 16px 18px;
     border-radius: 16px;
     background: var(--bg-secondary);
@@ -4284,6 +4394,8 @@ body.dragging-active * {
     max-height: 52px;
     overflow-y: auto;
     padding: 1px 0;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .account-detail-value.token-value.unmasked::-webkit-scrollbar {
@@ -4552,6 +4664,8 @@ body.dragging-active * {
     max-width: 190px;
     max-height: 165px;
     overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
     z-index: 100;
     animation: popIn 0.16s ease-out forwards;
     display: flex;

@@ -101,6 +101,11 @@ const DISCORD_ORIGINS = [
 ];
 const DISCORD_HOSTS = ['discord.com', 'www.discord.com', 'ptb.discord.com', 'canary.discord.com', 'discordapp.com', 'www.discordapp.com'];
 
+function isFirefoxRuntime() {
+    return (typeof browser !== 'undefined' && browser.runtime && typeof browser.runtime.getBrowserInfo === 'function')
+        || (typeof navigator !== 'undefined' && /Firefox\//i.test(navigator.userAgent));
+}
+
 async function removeAllDiscordCookies() {
     if (!chrome.cookies || typeof chrome.cookies.getAll !== 'function') return 0;
     let removed = 0;
@@ -130,7 +135,10 @@ async function removeAllDiscordCookies() {
             const urls = [`https://${host}${path}`, ...DISCORD_HOSTS.map(h => `https://${h}${path}`)];
             for (const url of urls) {
                 try {
-                    const result = await chrome.cookies.remove({ url, name: cookie.name, storeId: cookie.storeId });
+                    const details = { url, name: cookie.name, storeId: cookie.storeId };
+                    if (cookie.firstPartyDomain !== undefined) details.firstPartyDomain = cookie.firstPartyDomain;
+                    if (cookie.partitionKey !== undefined) details.partitionKey = cookie.partitionKey;
+                    const result = await chrome.cookies.remove(details);
                     if (result) { removed++; break; }
                 } catch (e) { }
             }
@@ -141,12 +149,25 @@ async function removeAllDiscordCookies() {
 
 async function clearDiscordWebSession() {
     if (chrome.browsingData && typeof chrome.browsingData.remove === 'function') {
+        const primaryTarget = isFirefoxRuntime()
+            ? { hostnames: DISCORD_HOSTS }
+            : { origins: DISCORD_ORIGINS };
         try {
             await chrome.browsingData.remove(
-                { origins: DISCORD_ORIGINS },
+                primaryTarget,
                 { cookies: true, localStorage: true }
             );
-        } catch (e) { }
+        } catch (e) {
+            try {
+                const fallbackTarget = primaryTarget.origins
+                    ? { hostnames: DISCORD_HOSTS }
+                    : { origins: DISCORD_ORIGINS };
+                await chrome.browsingData.remove(
+                    fallbackTarget,
+                    { cookies: true, localStorage: true }
+                );
+            } catch (fallbackErr) { }
+        }
     }
 
     let removedCookies = 0;
@@ -216,13 +237,20 @@ async function openDiscordLoginTab(requestedTabId, openInNewTabOverride, onTabSe
                 }
             } catch (e) { }
         }
+        if (!targetTab) {
+            try {
+                const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+                if (activeTab && typeof activeTab.id === 'number' && activeTab.id >= 0) {
+                    targetTab = activeTab;
+                }
+            } catch (e) { }
+        }
 
         if (targetTab && typeof targetTab.id === 'number' && targetTab.id >= 0) {
             try {
                 if (typeof onTabSelected === 'function') {
                     await onTabSelected(targetTab.id);
                 }
-                // Force a full reload if already on /login so content.js re-runs at document_start.
                 if (isSameDiscordLoginUrl(targetTab.url)) {
                     await chrome.tabs.reload(targetTab.id);
                     return targetTab;
@@ -810,17 +838,37 @@ async function validateToken(rawToken, externalSignal) {
                 };
 
                 const getSuperProperties = () => {
-                    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
-                    const chromeMatch = ua.match(/Chrome\/([\d.]+)/);
+                    const ua = (typeof navigator !== 'undefined' && navigator.userAgent)
+                        ? navigator.userAgent
+                        : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+                    const isFirefox = isFirefoxRuntime() || /Firefox\//i.test(ua);
+                    const firefoxMatch = ua.match(/Firefox\/([\d.]+)/i);
+                    const chromeMatch = ua.match(/Chrome\/([\d.]+)/i);
+                    let osName = 'Windows';
+                    let osVersion = '10';
+                    if (/Android/i.test(ua)) {
+                        osName = 'Android';
+                        const androidMatch = ua.match(/Android\s+([\d.]+)/i);
+                        osVersion = androidMatch ? androidMatch[1] : '';
+                    } else if (/Mac OS X/i.test(ua)) {
+                        osName = 'Mac OS X';
+                        const macMatch = ua.match(/Mac OS X ([\d_]+)/i);
+                        osVersion = macMatch ? macMatch[1].replace(/_/g, '.') : '10.15.7';
+                    } else if (/Linux/i.test(ua)) {
+                        osName = 'Linux';
+                        osVersion = '';
+                    }
                     const payload = {
-                        os: 'Windows',
-                        browser: 'Chrome',
+                        os: osName,
+                        browser: isFirefox ? 'Firefox' : 'Chrome',
                         device: '',
                         system_locale: 'en-US',
                         has_client_mods: false,
                         browser_user_agent: ua,
-                        browser_version: chromeMatch ? chromeMatch[1] : '130.0.0.0',
-                        os_version: '10',
+                        browser_version: isFirefox
+                            ? (firefoxMatch ? firefoxMatch[1] : '140.0')
+                            : (chromeMatch ? chromeMatch[1] : '130.0.0.0'),
+                        os_version: osVersion,
                         release_channel: 'stable',
                         client_build_number: 679963,
                         client_event_source: null

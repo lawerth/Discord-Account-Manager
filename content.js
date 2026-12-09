@@ -17,16 +17,37 @@
         return (clean.length > 20 && !clean.includes(' ')) ? clean : null;
     }
 
+    function readLocalStorageToken() {
+        try {
+            const direct = sanitizeCapturedToken(window.localStorage.getItem('token'));
+            if (direct) return direct;
+        } catch (e) { }
+        try {
+            const parentEl = document.body || document.documentElement;
+            if (parentEl) {
+                const iframe = document.createElement('iframe');
+                iframe.style.display = 'none';
+                parentEl.appendChild(iframe);
+                const ls = iframe.contentWindow && iframe.contentWindow.localStorage;
+                const fromIframe = ls ? sanitizeCapturedToken(ls.getItem('token')) : null;
+                parentEl.removeChild(iframe);
+                if (fromIframe) return fromIframe;
+            }
+        } catch (e) { }
+        return null;
+    }
+
     function startTokenPolling() {
         let attempts = 0;
         const timer = setInterval(() => {
             attempts++;
             if (attempts > 120) { clearInterval(timer); return; }
-            let token = null;
-            try { token = sanitizeCapturedToken(window.localStorage.getItem('token')); } catch (e) { }
+            const token = readLocalStorageToken();
             if (!token) return;
             clearInterval(timer);
-            chrome.runtime.sendMessage({ type: 'OFFICIAL_LOGIN_TOKEN', token }, () => { });
+            chrome.runtime.sendMessage({ type: 'OFFICIAL_LOGIN_TOKEN', token }, () => {
+                void chrome.runtime.lastError;
+            });
         }, 500);
     }
 
@@ -76,8 +97,14 @@
                 document.documentElement.appendChild(iframe);
 
                 try {
-                    iframe.contentWindow.localStorage.clear();
-                    iframe.contentWindow.localStorage.token = `"${token}"`;
+                    const iframeStorage = iframe.contentWindow && iframe.contentWindow.localStorage;
+                    if (iframeStorage) {
+                        iframeStorage.clear();
+                        iframeStorage.setItem('token', `"${token}"`);
+                        iframeStorage.token = `"${token}"`;
+                    } else {
+                        window.localStorage.setItem('token', `"${token}"`);
+                    }
                 } catch (storageErr) {
                     window.localStorage.setItem('token', `"${token}"`);
                 }

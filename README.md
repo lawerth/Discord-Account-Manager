@@ -13,6 +13,7 @@
   <a href="https://github.com/lawerth/Discord-Account-Manager/stargazers"><img src="https://img.shields.io/github/stars/lawerth/Discord-Account-Manager?color=yellow" alt="GitHub Stars"></a>
   <img src="https://img.shields.io/github/manifest-json/v/lawerth/Discord-Account-Manager?label=version&color=blue" alt="Version">
   <img src="https://img.shields.io/badge/manifest-v3-orange.svg" alt="Manifest">
+  <img src="https://img.shields.io/badge/firefox-140%2B%20%7C%20android%20142%2B-FF7139?logo=firefox&logoColor=white" alt="Firefox Support">
   <img src="https://img.shields.io/github/license/lawerth/Discord-Account-Manager?color=green" alt="License">
 </p>
 
@@ -23,12 +24,13 @@
 - **🚀 Multi-Account Switching:** Save multiple Discord accounts with live avatars, presence indicators, and one-click switching.
 - **📁 Color-Coded Folders & Drag-and-Drop:** Organize accounts into collapsible colored folders and reorder accounts or folders seamlessly.
 - **🔍 Instant Search:** Filter accounts and folders by display name, username, or folder name in real time.
-- **🏅 Discord Badges & Hover Previews:** View visible and hidden profile badges (`Nitro`, `Server Boosting`, `Gifting`, `Account Age`, `Game Time`, `Game Variety`, `Streaming`, `Quests`, `Orbs`, and legacy badges) with a Discord-style hover card, two-column Badges panel, progress bars, tier milestone grids, and configurable row limit (`3–6`).
-- **👤 Rich Account Details:** Inspect profile banner and avatar (with one-click URL copy), User ID, masked token, creation date, email/verification, phone, 2FA status, Nitro tier, and folder assignment.
+- **🏅 Profile Badges:** View visible and hidden profile badges with a Discord-style hover card, two-column Badges panel, progress bars, tier milestone grids.
+- **👤 Rich Account Details:** Inspect profile banner and avatar, User ID, token, creation date, email/verification, phone, 2FA status, Nitro tier, and folder assignment.
 - **⚡ Auto Extract & Multiple Add Modes:** Extract the active Discord tab token in one click, paste single or bulk `.txt` tokens, or sign in via `discord.com/login` without disturbing existing sessions.
 - **🩺 Health Checks & Backups:** Bulk validate saved tokens with health summaries and export or restore full JSON backups.
 - **🎨 9 Themes & 13 Languages:** Switch between `Discord Dark`, `AMOLED`, `Light`, `Midnight Blurple`, `Retro Storm`, `Neon Nights`, `Sunset`, `Mint Apple`, and `Hanami` across 13 localized UI languages.
-- **🛡️ Local-Only Privacy:** Tokens are stored exclusively in browser local storage (`chrome.storage.local`) and never transmitted to external third-party servers.
+- **🛡️ Local-Only Privacy:** Tokens are stored exclusively in browser local storage and never transmitted to external third-party servers.
+- **🌐 Cross-Browser & Mobile Support:** Works on Chromium browsers (Chrome, Edge, Brave) as well as Firefox (Desktop & Android).
 
 ---
 
@@ -48,16 +50,24 @@
 ---
 
 # 🛠️ Installation
-1. [Click here](https://chromewebstore.google.com/detail/daibnnodfmdiodinihdmelconnbfgefo?utm_source=item-share-cb) to open the application page.
-2. Install the application in your browser by clicking the **Add to Chrome** button. 
+
+### Chrome Web Store
+1. [Click here](https://chromewebstore.google.com/detail/daibnnodfmdiodinihdmelconnbfgefo) to open the application page.
+2. Install the application in your browser by clicking the **Add to Chrome** button.
 
 # 🛠️ Manual Installation
 
+### Chromium (Chrome, Edge, Brave)
 1. Download this repository to your local storage: [Discord Account Manager](https://github.com/lawerth/Discord-Account-Manager/archive/refs/heads/main.zip)
-2. Open your browser (Chrome, Edge, or Brave) and navigate to the extensions page: `chrome://extensions`
+2. Open your browser and navigate to the extensions page: `chrome://extensions`
 3. Enable **Developer Mode** in the top right corner.
 4. Click the **Load unpacked** button.
 5. Select the main project folder you downloaded.
+
+### Firefox
+1. Download or clone this repository and run `node scripts/build.mjs firefox` to generate `builds/<version>-firefox.zip`.
+2. Open Firefox and navigate to `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on...** and select the generated `builds/<version>-firefox.zip` archive.
 
 ---
 
